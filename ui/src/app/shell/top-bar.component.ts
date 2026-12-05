@@ -3,10 +3,12 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { AuthService } from '../core/auth.service';
 import { ThemeService } from '../core/theme.service';
+import { TradingModeService } from '../core/trading-mode.service';
 import { ApiService, panelError } from '../data/api.service';
 import { PanelError } from '../data/models';
 import { LiveService } from '../data/live.service';
 import { createThrottle } from '../data/throttle';
+import { KillDialogComponent } from '../risk/kill-dialog.component';
 
 const POLL_MS = 15_000;
 const PNL_MIN_INTERVAL_MS = 2000;
@@ -14,6 +16,7 @@ const PNL_MIN_INTERVAL_MS = 2000;
 @Component({
   selector: 'app-top-bar',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [KillDialogComponent],
   template: `
     <header class="bar">
       <strong class="brand">Vajra</strong>
@@ -22,13 +25,15 @@ const PNL_MIN_INTERVAL_MS = 2000;
         <span class="dot" aria-hidden="true"></span>{{ auth.reachable() ? 'online' : 'offline' }}
       </span>
       <span class="live">{{ live.status() }}</span>
-      @if (live.risk()?.halted) {
+      @if (live.halted()) {
         <span class="halted" role="status">HALTED</span>
       }
       <span class="spacer"></span>
       <span class="pnl" title="Global P&amp;L">P&amp;L {{ pnlNotice() ? pnlNotice() + ' unavailable' : (netPnl() ?? '—') }}</span>
-      <button type="button" class="kill" aria-disabled="true" aria-describedby="kill-hint">Kill switch</button>
-      <small id="kill-hint" class="hint">(slice 4)</small>
+      @if (live.halted()) {
+        <button type="button" class="resume" [disabled]="dialogMode() !== null" (click)="dialogMode.set('resume')">Resume</button>
+      }
+      <button type="button" class="kill" [disabled]="dialogMode() !== null" (click)="dialogMode.set('kill')">Kill switch</button>
       <button type="button" class="theme" (click)="theme.toggle()"
               [attr.aria-label]="'Switch to ' + (theme.theme() === 'dark' ? 'light' : 'dark') + ' theme'">
         {{ theme.theme() === 'dark' ? 'Light' : 'Dark' }}
@@ -38,6 +43,9 @@ const PNL_MIN_INTERVAL_MS = 2000;
         <span class="err" role="alert">Logout failed (offline)</span>
       }
     </header>
+    @if (dialogMode(); as m) {
+      <app-kill-dialog [mode]="m" (done)="dialogMode.set(null)" />
+    }
   `,
   styles: `
     .bar { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-4);
@@ -57,8 +65,8 @@ const PNL_MIN_INTERVAL_MS = 2000;
     .pnl { font-family: var(--font-mono); color: var(--text-muted); }
     button { padding: var(--space-1) var(--space-3); background: var(--surface-2); border: 1px solid var(--border);
       border-radius: var(--radius); cursor: pointer; }
-    button.kill { opacity: 0.5; cursor: not-allowed; }
-    .hint { color: var(--text-muted); }
+    button.kill { background: var(--danger); color: var(--danger-contrast); border-color: var(--danger); font-weight: 700; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
     .err { color: var(--danger); }
   `,
 })
@@ -68,22 +76,12 @@ export class TopBarComponent {
   private readonly api = inject(ApiService);
   protected readonly theme = inject(ThemeService);
   private readonly router = inject(Router);
+  private readonly tradingMode = inject(TradingModeService);
 
   protected readonly logoutError = signal(false);
-  protected readonly mode = computed(() => {
-    // The session value is polled from core every 15 s; hello only fills the gap before the first one.
-    const raw = this.live.coreAvailable() ? (this.auth.session()?.tradingMode ?? this.live.tradingMode() ?? undefined) : 'UNKNOWN';
-    if (raw === undefined) {
-      return { kind: 'none', label: '—' };
-    }
-    if (raw === 'PAPER') {
-      return { kind: 'paper', label: 'PAPER' };
-    }
-    if (raw === 'DELTA_TESTNET') {
-      return { kind: 'testnet', label: 'TESTNET' };
-    }
-    return { kind: 'unknown', label: raw };
-  });
+  /** Open kill/resume dialog; the button is disabled while it is open, so a request is never started twice. */
+  protected readonly dialogMode = signal<'kill' | 'resume' | null>(null);
+  protected readonly mode = this.tradingMode.display;
   protected readonly netPnl = signal<string | null>(null);
   private polling = false;
   protected readonly pnlError = signal<PanelError | null>(null);

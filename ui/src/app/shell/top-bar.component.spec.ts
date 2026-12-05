@@ -35,6 +35,12 @@ function setup(session: Session | null, reachable = true, loadSession: () => Pro
 }
 
 describe('TopBarComponent', () => {
+  beforeAll(() => {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    };
+  });
+
   afterEach(() => vi.useRealTimers());
 
   it('modeBadgeShowsTextForTestnet', () => {
@@ -74,15 +80,58 @@ describe('TopBarComponent', () => {
     expect(el.querySelector('.mode')!.textContent!.trim()).toBe('PAPER');
   });
 
-  it('killButtonDisabled', () => {
-    const { el } = setup({ username: 'a', tradingMode: 'PAPER' });
+  it('killButtonOpensKillDialogAndHintIsGone', () => {
+    const { el, fixture } = setup({ username: 'a', tradingMode: 'PAPER' });
     const kill = el.querySelector<HTMLButtonElement>('button.kill')!;
-    expect(kill.getAttribute('aria-disabled')).toBe('true');
-    const hint = el.querySelector('#kill-hint')!;
-    expect(kill.getAttribute('aria-describedby')).toBe('kill-hint');
-    expect(hint.textContent).toContain('slice 4');
+    expect(kill.disabled).toBe(false);
+    expect(kill.textContent!.trim()).toBe('Kill switch');
+    expect(el.querySelector('#kill-hint')).toBeNull();
+    expect(el.querySelector('app-kill-dialog')).toBeNull();
     kill.click();
-    expect(el.querySelector('[role=alert]')).toBeNull();
+    fixture.detectChanges();
+    expect(el.querySelector('app-kill-dialog')).not.toBeNull();
+    expect(el.querySelector('app-kill-dialog')!.textContent).toContain('This halts all trading');
+  });
+
+  it('killButtonStaysEnabledWhenSocketDownAndRiskUnknown', () => {
+    const { el, live, fixture } = setup({ username: 'a', tradingMode: 'PAPER' });
+    live.status.set('reconnecting');
+    live.risk.set(null);
+    fixture.detectChanges();
+    expect(el.querySelector<HTMLButtonElement>('button.kill')!.disabled).toBe(false);
+  });
+
+  it('topBarShowsResumeWhenHalted', () => {
+    const { el, live, fixture } = setup({ username: 'a', tradingMode: 'PAPER' });
+    expect(el.querySelector('button.resume')).toBeNull();
+    live.risk.set({ halted: true, events: [] });
+    fixture.detectChanges();
+    const resume = el.querySelector<HTMLButtonElement>('button.resume')!;
+    expect(resume.textContent!.trim()).toBe('Resume');
+    resume.click();
+    fixture.detectChanges();
+    expect(el.querySelector('app-kill-dialog')!.textContent).toContain('This resumes trading.');
+  });
+
+  it('killReachableWhileHalted', () => {
+    const { el, live, fixture } = setup({ username: 'a', tradingMode: 'PAPER' });
+    live.risk.set({ halted: true, events: [] });
+    fixture.detectChanges();
+    const kill = el.querySelector<HTMLButtonElement>('button.kill')!;
+    expect(kill.textContent!.trim()).toBe('Kill switch');
+    expect(kill.disabled).toBe(false);
+    kill.click();
+    fixture.detectChanges();
+    expect(el.querySelector('app-kill-dialog')!.textContent).toContain('This halts all trading');
+  });
+
+  it('dialogDoneClosesIt', () => {
+    const { el, fixture } = setup({ username: 'a', tradingMode: 'PAPER' });
+    el.querySelector<HTMLButtonElement>('button.kill')!.click();
+    fixture.detectChanges();
+    el.querySelector<HTMLButtonElement>('[data-test=cancel]')!.click();
+    fixture.detectChanges();
+    expect(el.querySelector('app-kill-dialog')).toBeNull();
   });
 
   it('showsOfflineWhenGatewayUnreachable', () => {
@@ -204,7 +253,7 @@ describe('TopBarComponent', () => {
     expect(el.querySelector('.mode')!.textContent!.trim()).toBe('PAPER');
   });
 
-  it('coreUnavailableShowsUnknownBadgeAndPnlNotice', () => {
+  it('coreUnavailableShowsUnknownBadgeAndPnlNotice', async () => {
     const { el, live, fixture } = setup({ username: 'a', tradingMode: 'PAPER' });
     live.coreAvailable.set(false);
     fixture.detectChanges();
@@ -213,6 +262,9 @@ describe('TopBarComponent', () => {
     expect(badge.classList.contains('danger')).toBe(true);
     expect(el.querySelector('.pnl')!.textContent).toContain('core unavailable');
     live.coreAvailable.set(true);
+    fixture.detectChanges();
+    // still UNKNOWN until the session reload triggered by the recovery completes
+    await fixture.whenStable();
     fixture.detectChanges();
     expect(el.querySelector('.mode')!.textContent!.trim()).toBe('PAPER');
   });

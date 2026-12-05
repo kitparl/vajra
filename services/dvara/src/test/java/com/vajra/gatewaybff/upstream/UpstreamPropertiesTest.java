@@ -10,9 +10,27 @@ class UpstreamPropertiesTest {
     @Test
     void blankOrMissingRiskTokenFailsFast() {
         for (String token : new String[] {null, "", "  "}) {
-            assertThatThrownBy(() -> new UpstreamProperties("http://core", "http://risk", token, Duration.ofSeconds(3)))
+            assertThatThrownBy(() -> new UpstreamProperties("http://core", "http://risk", token, Duration.ofSeconds(3), Duration.ofSeconds(10), Duration.ofSeconds(15)))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("RISK_API_TOKEN");
+        }
+    }
+
+    @Test
+    void nonPositiveWriteTimeoutFailsFast() {
+        for (Duration bad : new Duration[] {Duration.ZERO, Duration.ofSeconds(-1)}) {
+            assertThatThrownBy(() -> new UpstreamProperties("http://core", "http://risk", "t", Duration.ofSeconds(3), bad, Duration.ofSeconds(15)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("write-timeout");
+        }
+    }
+
+    @Test
+    void nonPositiveRiskWriteTimeoutFailsFast() {
+        for (Duration bad : new Duration[] {Duration.ZERO, Duration.ofSeconds(-1)}) {
+            assertThatThrownBy(() -> new UpstreamProperties("http://core", "http://risk", "t", Duration.ofSeconds(3), Duration.ofSeconds(10), bad))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("risk-write-timeout");
         }
     }
 }

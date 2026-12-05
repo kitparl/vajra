@@ -15,6 +15,10 @@ public class AuditEventRepository {
     static final String LOGIN_FAILED = "LOGIN_FAILED";
     static final String LOGIN_LOCKED = "LOGIN_LOCKED";
     static final String LOGOUT = "LOGOUT";
+    public static final String ORDER_SUBMIT = "ORDER_SUBMIT";
+    public static final String ORDER_CANCEL = "ORDER_CANCEL";
+    public static final String KILL_SWITCH_KILL = "KILL_SWITCH_KILL";
+    public static final String KILL_SWITCH_RESUME = "KILL_SWITCH_RESUME";
 
     private final JdbcClient jdbc;
     private final Clock clock;
@@ -25,7 +29,7 @@ public class AuditEventRepository {
         this.clock = clock;
     }
 
-    void record(String kind, Map<String, ?> detail) {
+    public void record(String kind, Map<String, ?> detail) {
         jdbc.sql("insert into audit_event (occurred_at, kind, detail) values (?, ?, ?::jsonb)")
                 .param(OffsetDateTime.ofInstant(clock.instant(), clock.getZone()))
                 .param(kind)

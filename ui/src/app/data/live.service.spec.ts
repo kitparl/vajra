@@ -214,4 +214,28 @@ describe('LiveService', () => {
     live.disconnect();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('setHaltedKeepsEventsAndWorksFromUnknown', () => {
+    const live = setup();
+    live.connect();
+    const ws = MockSocket.instances[0];
+    ws.open();
+    live.setHalted(true);
+    expect(live.risk()).toEqual({ halted: true, events: [] });
+    ws.receive({ type: 'risk', data: { halted: false, events: [{ a: 1 }] } });
+    live.setHalted(true);
+    expect(live.risk()).toEqual({ halted: true, events: [{ a: 1 }] });
+  });
+
+  it('haltedIsTrueOnlyWhenRiskSaysHalted', () => {
+    const live = setup();
+    live.connect();
+    const ws = MockSocket.instances[0];
+    ws.open();
+    expect(live.halted()).toBe(false);
+    ws.receive({ type: 'risk', data: { halted: true, events: [] } });
+    expect(live.halted()).toBe(true);
+    live.setHalted(false);
+    expect(live.halted()).toBe(false);
+  });
 });

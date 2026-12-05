@@ -5,6 +5,7 @@ import { blankToNull, isOlder } from '../data/merge';
 import { LiveService } from '../data/live.service';
 import { Order, OrderUpdate, PanelError } from '../data/models';
 import { PanelNoticeComponent } from '../data/panel-notice.component';
+import { CancelOrderComponent } from './cancel-order.component';
 import { OrderDetailComponent } from './order-detail.component';
 
 interface Row {
@@ -60,7 +61,7 @@ const newestFirst = (a: Row, b: Row): number => Date.parse(b.createdAt) - Date.p
 
 @Component({
   selector: 'app-orders',
-  imports: [PanelNoticeComponent, OrderDetailComponent],
+  imports: [PanelNoticeComponent, OrderDetailComponent, CancelOrderComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (error(); as e) {
@@ -77,6 +78,7 @@ const newestFirst = (a: Row, b: Row): number => Date.parse(b.createdAt) - Date.p
             <th scope="col" class="num">Price</th>
             <th scope="col">State</th>
             <th scope="col" class="num">Filled</th>
+            <th scope="col"><span class="visually-hidden">Actions</span></th>
           </tr>
         </thead>
         <tbody>
@@ -89,6 +91,7 @@ const newestFirst = (a: Row, b: Row): number => Date.parse(b.createdAt) - Date.p
               <td class="num">{{ o.limitPrice ?? o.avgFillPrice ?? '—' }}</td>
               <td class="state">{{ o.state }}</td>
               <td class="num">{{ o.filledSize }}</td>
+              <td><app-cancel-order [orderId]="o.id" [state]="o.state" (settled)="refresh()" /></td>
             </tr>
           }
         </tbody>
@@ -105,6 +108,7 @@ const newestFirst = (a: Row, b: Row): number => Date.parse(b.createdAt) - Date.p
     thead th { color: var(--text-muted); font-weight: 600; border-bottom: 1px solid var(--border); }
     tbody th { font-weight: 600; }
     tr.selected { background: var(--surface-2); }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .num { text-align: right; font-family: var(--font-mono); }
     button.link { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-weight: 600;
       cursor: pointer; text-decoration: underline; }
@@ -136,6 +140,11 @@ export class OrdersComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    void this.load();
+  }
+
+  /** After a cancel answer: re-read the list so the row shows what core now says. */
+  protected refresh(): void {
     void this.load();
   }
 

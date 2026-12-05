@@ -1,3 +1,4 @@
+import { formatTime } from '../data/format-time';
 import { TestBed } from '@angular/core/testing';
 import { ApiService } from '../data/api.service';
 import { fakeLive, FakeLive } from '../data/fakes.testing';
@@ -46,6 +47,7 @@ function setup() {
   const api = {
     orders: vi.fn(async () => [order('a', '2026-11-28T10:00:00Z'), order('b', '2026-11-28T10:00:05Z')]),
     orderDetails: vi.fn(async (id: string) => details(id)),
+    cancelOrder: vi.fn(async () => ({}) as Order),
   };
   const live: FakeLive = fakeLive();
   TestBed.configureTestingModule({
@@ -97,6 +99,8 @@ describe('OrdersComponent', () => {
     const detail = el.querySelector('app-order-detail')!;
     expect(detail.textContent).toContain('0.00012345');
     expect(detail.textContent).toContain('done');
+    expect(detail.textContent).toContain(formatTime('2026-11-28T10:00:02Z'));
+    expect(detail.textContent).not.toContain('2026-11-28T10:00:02Z');
     expect(detail.querySelectorAll('th[scope=col]').length).toBeGreaterThan(0);
   });
 
@@ -189,5 +193,29 @@ describe('OrdersComponent', () => {
     await new Promise((r) => setTimeout(r, 0));
     fixture.detectChanges();
     expect(stateOf(el, 'a')).toBe('FILLED');
+  });
+
+  it('cancelOnlyOnOpenRowsAndRefreshesListAfterwards', async () => {
+    const { fixture, api, el } = setup();
+    api.orders.mockResolvedValue([
+      order('a', '2026-11-28T10:00:00Z', { state: 'ACKED' }),
+      order('b', '2026-11-28T10:00:05Z', { state: 'FILLED' }),
+    ]);
+    fixture.destroy();
+    const again = TestBed.createComponent(OrdersComponent);
+    again.detectChanges();
+    await again.whenStable();
+    again.detectChanges();
+    const root = again.nativeElement as HTMLElement;
+    expect(root.querySelectorAll('[data-test=cancel]').length).toBe(1);
+    expect(root.querySelector('tr[data-id=a] [data-test=cancel]')).not.toBeNull();
+    const before = api.orders.mock.calls.length;
+    root.querySelector<HTMLButtonElement>('[data-test=cancel]')!.click();
+    again.detectChanges();
+    root.querySelector<HTMLButtonElement>('[data-test=confirm-cancel]')!.click();
+    await again.whenStable();
+    expect(api.cancelOrder).toHaveBeenCalledWith('a');
+    expect(api.orders.mock.calls.length).toBe(before + 1);
+    expect(el).toBeTruthy();
   });
 });

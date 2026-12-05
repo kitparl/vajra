@@ -1,4 +1,4 @@
-import { signal } from '@angular/core';
+import { computed, signal } from '@angular/core';
 import { Subject } from 'rxjs';
 import { LiveMessage, RiskStatus } from './models';
 
@@ -6,11 +6,14 @@ import { LiveMessage, RiskStatus } from './models';
 export function fakeLive() {
   const messages$ = new Subject<LiveMessage>();
   const hooks: Array<() => void> = [];
+  const risk = signal<RiskStatus | null>(null);
   return {
     messages$,
     status: signal<'connecting' | 'live' | 'reconnecting'>('live'),
     tradingMode: signal<string | null>(null),
-    risk: signal<RiskStatus | null>(null),
+    risk,
+    halted: computed(() => risk()?.halted === true),
+    setHalted: vi.fn((halted: boolean) => risk.update((r) => ({ halted, events: r?.events ?? [] }))),
     coreAvailable: signal(true),
     riskAvailable: signal(true),
     connect: vi.fn(),

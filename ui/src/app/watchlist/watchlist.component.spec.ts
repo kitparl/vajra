@@ -4,6 +4,7 @@ import { ApiService } from '../data/api.service';
 import { fakeLive, FakeLive } from '../data/fakes.testing';
 import { Candle, Instrument, Quote } from '../data/models';
 import { LiveService } from '../data/live.service';
+import { SelectionService } from '../data/selection.service';
 import { WatchlistComponent } from './watchlist.component';
 
 const inst = (symbol: string) => ({ symbol, venue: 'DELTA', tradingEnabled: true }) as Instrument;
@@ -45,6 +46,17 @@ async function settle(fixture: { whenStable(): Promise<unknown>; detectChanges()
 }
 
 describe('WatchlistComponent', () => {
+  it('watchlistClickSelectsChartSymbol', async () => {
+    const { fixture, el } = setup({ instruments: async () => [inst('BTCUSD'), inst('ETHUSD')] });
+    await settle(fixture);
+    const selection = TestBed.inject(SelectionService);
+    expect(selection.selectedSymbol()).toBe('BTCUSD');
+    el.querySelectorAll<HTMLElement>('tbody tr')[1].click();
+    fixture.detectChanges();
+    expect(selection.selectedSymbol()).toBe('ETHUSD');
+    expect(el.querySelectorAll('tbody tr')[1].getAttribute('aria-current')).toBe('true');
+  });
+
   it('quoteMessageUpdatesRowAndFlashes', async () => {
     const { fixture, live, el } = setup();
     await settle(fixture);

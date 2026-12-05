@@ -1,13 +1,15 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, inject, input, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ApiService, panelError } from '../data/api.service';
+import { formatTime } from '../data/format-time';
 import { LiveService } from '../data/live.service';
 import { OrderDetails, PanelError } from '../data/models';
 import { PanelNoticeComponent } from '../data/panel-notice.component';
+import { CancelOrderComponent } from './cancel-order.component';
 
 @Component({
   selector: 'app-order-detail',
-  imports: [PanelNoticeComponent],
+  imports: [PanelNoticeComponent, CancelOrderComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="head">
@@ -25,6 +27,7 @@ import { PanelNoticeComponent } from '../data/panel-notice.component';
           · {{ d.order.reason }}
         }
       </p>
+      <app-cancel-order [orderId]="d.order.id" [state]="d.order.state" (settled)="refresh()" />
       <h4>Transitions</h4>
       <table>
         <thead>
@@ -32,7 +35,7 @@ import { PanelNoticeComponent } from '../data/panel-notice.component';
         </thead>
         <tbody>
           @for (t of d.transitions; track $index) {
-            <tr><th scope="row">{{ t.at }}</th><td>{{ t.from ?? '—' }}</td><td>{{ t.to }}</td><td>{{ t.reason ?? '' }}</td></tr>
+            <tr><th scope="row">{{ time(t.at) }}</th><td>{{ t.from ?? '—' }}</td><td>{{ t.to }}</td><td>{{ t.reason ?? '' }}</td></tr>
           }
         </tbody>
       </table>
@@ -44,7 +47,7 @@ import { PanelNoticeComponent } from '../data/panel-notice.component';
         <tbody>
           @for (f of d.fills; track f.id) {
             <tr>
-              <th scope="row">{{ f.at }}</th>
+              <th scope="row">{{ time(f.at) }}</th>
               <td class="num">{{ f.price }}</td>
               <td class="num">{{ f.size }}</td>
               <td class="num">{{ f.fee }}</td>
@@ -71,6 +74,7 @@ import { PanelNoticeComponent } from '../data/panel-notice.component';
   `,
 })
 export class OrderDetailComponent implements OnInit {
+  protected readonly time = formatTime;
   private readonly api = inject(ApiService);
   private readonly live = inject(LiveService);
 
@@ -90,6 +94,10 @@ export class OrderDetailComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    void this.load();
+  }
+
+  protected refresh(): void {
     void this.load();
   }
 

@@ -10,12 +10,14 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import tools.jackson.databind.JsonNode;
 
-/** One read-only upstream: GET with timeouts, 4xx passed through, everything else unavailable. */
+/** One upstream: GET and POST with timeouts, 4xx passed through, everything else unavailable. */
 final class UpstreamCall {
 
     /** Connect and read are separate budgets, so one call is at most about 1 s + timeout (4 s) for the UI's 5 s poll. */
@@ -25,15 +27,22 @@ final class UpstreamCall {
 
     private final String name;
     private final RestClient client;
+    /** Same upstream with the longer write read-timeout; null only if an upstream is built read-only. */
+    private final RestClient writeClient;
 
-    UpstreamCall(String name, String baseUrl, Duration timeout, Consumer<HttpHeaders> defaultHeaders) {
+    UpstreamCall(String name, String baseUrl, Duration timeout, Duration writeTimeout, Consumer<HttpHeaders> defaultHeaders) {
         this.name = name;
+        this.client = buildClient(baseUrl, timeout, defaultHeaders);
+        this.writeClient = writeTimeout == null ? null : buildClient(baseUrl, writeTimeout, defaultHeaders);
+    }
+
+    private static RestClient buildClient(String baseUrl, Duration timeout, Consumer<HttpHeaders> defaultHeaders) {
         JdkClientHttpRequestFactory factory =
                 new JdkClientHttpRequestFactory(HttpClient.newBuilder()
                         .connectTimeout(timeout.compareTo(CONNECT_TIMEOUT) < 0 ? timeout : CONNECT_TIMEOUT)
                         .build());
         factory.setReadTimeout(timeout);
-        this.client = RestClient.builder()
+        return RestClient.builder()
                 .baseUrl(baseUrl)
                 .requestFactory(factory)
                 .defaultHeaders(defaultHeaders)
@@ -45,31 +54,47 @@ final class UpstreamCall {
         String queryTemplate = query.keySet().stream().map(key -> key + "={" + key + "}").collect(Collectors.joining("&"));
         Map<String, String> variables = new HashMap<>(pathVariables);
         variables.putAll(query);
+        return execute(client.get().uri(queryTemplate.isEmpty() ? pathTemplate : pathTemplate + "?" + queryTemplate, variables)).body();
+    }
+
+    /** The body is sent as given. One attempt only: a write is never retried here. Retrying is the caller's call: core's orders carry an idempotency key, risk's kill-switch is idempotent. */
+    UpstreamResult post(String pathTemplate, Map<String, String> pathVariables, Map<String, String> headers, String body) {
+        if (writeClient == null) {
+            throw new IllegalStateException("upstream " + name + " is read-only");
+        }
+        RestClient.RequestBodySpec request = writeClient.post().uri(pathTemplate, pathVariables).contentType(MediaType.APPLICATION_JSON);
+        headers.forEach(request::header);
+        return execute(body == null ? request : request.body(body));
+    }
+
+    private UpstreamResult execute(RestClient.RequestHeadersSpec<?> request) {
         try {
-            JsonNode body = client.get()
-                    .uri(queryTemplate.isEmpty() ? pathTemplate : pathTemplate + "?" + queryTemplate, variables)
+            ResponseEntity<JsonNode> response = request
                     .retrieve()
-                    .onStatus(status -> status.is4xxClientError(), (request, response) -> {
-                        int code = response.getStatusCode().value();
+                    .onStatus(status -> status.is4xxClientError(), (req, res) -> {
+                        int code = res.getStatusCode().value();
                         if (code == 401 || code == 403) {
                             // our credentials to the upstream are wrong; the UI must not read this as "not logged in"
                             log.warn("Upstream {} refused the gateway with {}", name, code);
                             throw new UpstreamUnavailableException(name, null);
                         }
                         throw new UpstreamRejectedException(
-                                response.getStatusCode(),
-                                new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8));
+                                res.getStatusCode(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8));
                     })
-                    .onStatus(status -> status.is5xxServerError(), (request, response) -> {
+                    .onStatus(status -> status.is5xxServerError(), (req, res) -> {
                         throw new UpstreamUnavailableException(name, null);
                     })
-                    .body(JsonNode.class);
+                    .toEntity(JsonNode.class);
+            JsonNode body = response.getBody();
             if (body == null || body.isNull()) {
                 throw new UpstreamUnavailableException(name, null);
             }
-            return body;
+            return new UpstreamResult(response.getStatusCode().value(), body);
         } catch (RestClientException e) {
             throw new UpstreamUnavailableException(name, e);
         }
     }
+
+    /** Upstream 2xx status and its JSON body. */
+    record UpstreamResult(int status, JsonNode body) {}
 }

@@ -63,6 +63,14 @@ class ReadController {
         return core.candles(symbol, from, to);
     }
 
+    @GetMapping("/api/v1/fills")
+    JsonNode fills(
+            @RequestParam(required = false) String symbol,
+            @RequestParam(required = false) String from,
+            @RequestParam(required = false) String to) {
+        return core.fills(symbol, from, to);
+    }
+
     @GetMapping("/api/v1/risk/status")
     JsonNode riskStatus() {
         return risk.killSwitch();

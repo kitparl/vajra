@@ -78,6 +78,19 @@ export interface Fill {
   at: string;
 }
 
+/** One row of GET /api/v1/fills (newest first): a fill of a symbol on any venue. */
+export interface SymbolFill {
+  fillId: string;
+  orderId: string;
+  venue: string;
+  symbol: string;
+  side: string;
+  size: number;
+  price: string;
+  fee: string;
+  filledAt: string;
+}
+
 export interface OrderDetails {
   order: Order;
   riskDecisionId: string | null;
@@ -104,9 +117,45 @@ export interface PnlSummary {
   netPnl: string | null;
 }
 
+/** One kill/resume entry from risk, as it arrives. `flattened` is null when risk did not report it. */
+export interface KillSwitchEvent {
+  id: number;
+  action: string;
+  reason: string | null;
+  flattened: boolean | null;
+  at: string;
+}
+
 export interface RiskStatus {
   halted: boolean;
-  events: unknown[];
+  events: KillSwitchEvent[];
+}
+
+/** One row of GET /api/v1/risk/limits. */
+export interface RiskLimit {
+  name: string;
+  value: string;
+  updatedAt: string;
+}
+
+/** One row of GET /api/v1/risk/rejections (newest first): an order risk vetoed. */
+export interface RiskRejection {
+  decisionId: string;
+  clientOrderId: string;
+  venue: string;
+  symbol: string;
+  side: string;
+  size: string;
+  orderType: string;
+  reason: string;
+  decidedAt: string;
+}
+
+/** Body of a 200 from POST /api/v1/risk/kill and /resume: what risk confirmed. */
+export interface RiskActionResult {
+  halted: boolean;
+  flattened: boolean | null;
+  detail: string | null;
 }
 
 /** `order` message: camelCase Protobuf OrderUpdated. */
@@ -165,3 +214,19 @@ export type LiveMessage =
 
 /** Why a panel's call failed: which upstream was down, or a generic error. */
 export type PanelError = 'core' | 'risk' | 'error';
+
+/** Body of POST /api/v1/orders. The gateway rejects any other field (venue included). */
+export interface PlaceOrderBody {
+  symbol: string;
+  side: 'BUY' | 'SELL';
+  type: 'MARKET' | 'LIMIT';
+  size: number;
+  limitPrice?: string;
+  reduceOnly: boolean;
+}
+
+/** 201: a new order; 200: the same Idempotency-Key already created it. */
+export interface PlaceOrderResult {
+  status: number;
+  order: Order;
+}

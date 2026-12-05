@@ -1,4 +1,4 @@
-import { Injectable, OnDestroy, inject, signal } from '@angular/core';
+import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { Observable, Subject } from 'rxjs';
 import { AuthService } from '../core/auth.service';
@@ -36,6 +36,8 @@ export class LiveService implements OnDestroy {
   /** Mode from the last hello; null before the first one. */
   readonly tradingMode = this.modeState.asReadonly();
   readonly risk = this.riskState.asReadonly();
+  /** True only when risk's last known state is halted; unknown counts as not halted here (the panel shows unknown itself). */
+  readonly halted = computed(() => this.risk()?.halted === true);
   /** False while the gateway reports core unreachable; back to true on `available:true` or the next quote. */
   readonly coreAvailable = this.coreState.asReadonly();
   /** False while the gateway reports risk unreachable. */
@@ -53,6 +55,11 @@ export class LiveService implements OnDestroy {
         this.hooks.splice(i, 1);
       }
     };
+  }
+
+  /** Applies a state risk itself confirmed in a REST answer; the events stay. Never call this before the answer arrives. */
+  setHalted(halted: boolean): void {
+    this.riskState.update((r) => ({ halted, events: r?.events ?? [] }));
   }
 
   connect(): void {

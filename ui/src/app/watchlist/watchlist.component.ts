@@ -4,6 +4,7 @@ import { ApiService, panelError } from '../data/api.service';
 import { LiveService } from '../data/live.service';
 import { PanelError, Quote } from '../data/models';
 import { PanelNoticeComponent } from '../data/panel-notice.component';
+import { SelectionService } from '../data/selection.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const REFERENCE_REFRESH_MS = 10 * 60 * 1000;
@@ -45,9 +46,10 @@ const NOT_CHANGED = { mark: false, bid: false, ask: false } as const;
         </thead>
         <tbody>
           @for (r of rows(); track r.symbol) {
-            <tr>
+            <tr [class.selected]="r.symbol === selection.selectedSymbol()" [attr.aria-current]="r.symbol === selection.selectedSymbol() ? 'true' : null"
+                (click)="selection.selectedSymbol.set(r.symbol)">
               <th scope="row">
-                {{ r.symbol }}
+                <button type="button" class="pick">{{ r.symbol }}</button>
                 @if (r.stale || !live.coreAvailable()) {
                   <span class="stale">stale</span>
                 }
@@ -80,6 +82,9 @@ const NOT_CHANGED = { mark: false, bid: false, ask: false } as const;
     th, td { padding: var(--space-1) var(--space-2); text-align: left; white-space: nowrap; }
     thead th { color: var(--text-muted); font-weight: 600; border-bottom: 1px solid var(--border); }
     tbody th { font-weight: 600; }
+    tbody tr { cursor: pointer; }
+    tr.selected { background: var(--surface-2); }
+    .pick { padding: 0; background: none; border: 0; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
     .num { text-align: right; font-family: var(--font-mono); }
     .stale { margin-left: var(--space-1); padding: 0 var(--space-1); border: 1px solid var(--amber);
       border-radius: var(--radius); color: var(--amber); font-size: 11px; font-weight: 700; }
@@ -93,6 +98,7 @@ const NOT_CHANGED = { mark: false, bid: false, ask: false } as const;
 export class WatchlistComponent implements OnInit {
   private readonly api = inject(ApiService);
   protected readonly live = inject(LiveService);
+  protected readonly selection = inject(SelectionService);
   private readonly destroyRef = inject(DestroyRef);
 
   protected readonly rows = signal<readonly Row[]>([]);
@@ -141,6 +147,9 @@ export class WatchlistComponent implements OnInit {
       const [instruments, quotes] = await Promise.all([this.api.instruments(), this.api.quotes()]);
       const bySymbol = new Map(quotes.map((q) => [q.symbol, q]));
       this.rows.set(instruments.map((i) => rowOf(i.symbol, bySymbol.get(i.symbol))));
+      if (this.selection.selectedSymbol() === '' && instruments.length > 0) {
+        this.selection.selectedSymbol.set(instruments[0].symbol);
+      }
       this.error.set(null);
       void this.loadReferences();
     } catch (err) {

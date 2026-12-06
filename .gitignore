@@ -49,3 +49,6 @@ ui/.angular/
 *.db-shm
 *.db-wal
 *.db-journal
+
+# --- Research service model artifacts (joblib, laptop only) ---
+research-artifacts/

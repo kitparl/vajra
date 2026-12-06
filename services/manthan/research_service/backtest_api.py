@@ -1,40 +1,28 @@
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
-import httpx2
 from fastapi import APIRouter, HTTPException
-from pydantic import AwareDatetime, BaseModel, Field, model_validator
-from vajra_common.core_client import CoreClient, CoreUnavailable
+from pydantic import Field
+from vajra_common.core_client import CoreClient
 from vajra_strategies import SmaCross
 
 from research_service.backtest_store import BacktestStore, StoredRun, plain, trade_json
 from research_service.backtester import BacktestParams, BacktestResult, NotEnoughCandles, run_backtest
+from research_service.market_data import RangeRequest, closed_end, load_market
 
-MAX_RANGE = timedelta(days=180)
 NonNegative = Annotated[Decimal, Field(ge=0, allow_inf_nan=False)]
 Bps = Annotated[Decimal, Field(ge=0, le=10_000, allow_inf_nan=False)]
 
 
-class BacktestRequest(BaseModel):
-    symbol: str = Field(min_length=1)
-    start: AwareDatetime
-    end: AwareDatetime
+class BacktestRequest(RangeRequest):
     fast: int = 20
     slow: int = 60
     slippage_bps: Bps = Decimal("2")
     fee_rate: NonNegative | None = None
-
-    @model_validator(mode="after")
-    def _valid_range(self) -> BacktestRequest:
-        if self.start >= self.end:
-            raise ValueError("start must be before end")
-        if self.end - self.start > MAX_RANGE:
-            raise ValueError(f"range must not exceed {MAX_RANGE.days} days")
-        return self
 
     def to_params(self) -> BacktestParams:
         return BacktestParams(self.symbol, self.start, self.end, self.fast, self.slow, self.slippage_bps, self.fee_rate)
@@ -86,30 +74,13 @@ def backtest_router(core: CoreClient, store: BacktestStore, clock: Callable[[], 
     @router.post("", status_code=201)
     def create_backtest(request: BacktestRequest) -> dict[str, Any]:
         params = request.to_params()
-        # never include the still-open current minute: its close is not final and a re-run would differ
-        current_minute = clock().replace(second=0, microsecond=0)
-        reaches_live_edge = params.end >= current_minute
-        end = min(params.end, current_minute)
-        if end <= params.start:
-            raise HTTPException(422, detail="range contains no closed candles")
+        end, live_edge = closed_end(params.start, params.end, clock)
         params = replace(params, end=end)
         try:
             strategy = SmaCross(params.fast, params.slow)
         except ValueError as error:
             raise HTTPException(422, detail=f"invalid strategy params: {error}") from error
-        try:
-            info = core.instrument(params.symbol)
-        except KeyError as error:
-            raise HTTPException(422, detail=f"unknown symbol: {params.symbol}") from error
-        except (CoreUnavailable, httpx2.HTTPStatusError) as error:
-            raise HTTPException(503, detail=f"core-service error: {error}") from error
-        try:
-            candles = core.candles(params.symbol, params.start, params.end)
-        except (CoreUnavailable, httpx2.HTTPStatusError) as error:
-            raise HTTPException(503, detail=f"core-service error: {error}") from error
-        if reaches_live_edge:
-            # core re-fetches only the newest stored candle, so at the live edge it may still be a snapshot
-            candles = candles[:-1]
+        info, candles = load_market(core, params.symbol, params.start, params.end, live_edge)
         fee_rate = info.taker_fee if params.fee_rate is None else params.fee_rate
         try:
             result = run_backtest(candles, strategy, info.contract_value, fee_rate, params.slippage_bps)

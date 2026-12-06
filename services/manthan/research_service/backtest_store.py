@@ -34,6 +34,7 @@ def trade_json(seq: int, trade: Trade) -> dict[str, Any]:
         "fees": plain(trade.fees),
         "pnl": plain(trade.pnl),
         "closed_at_end": trade.closed_at_end,
+        "decision_time": None if trade.decision_time is None else trade.decision_time.astimezone(UTC).isoformat(),
     }
 
 
@@ -52,9 +53,10 @@ class BacktestStore:
         )
         trade_sql = text(
             "insert into research.backtest_trade "
-            "(run_id, seq, side, entry_time, entry_price, exit_time, exit_price, fees, pnl, closed_at_end) "
+            "(run_id, seq, side, entry_time, entry_price, exit_time, exit_price, fees, pnl, "
+            "closed_at_end, decision_time) "
             "values (:run_id, :seq, :side, :entry_time, :entry_price, :exit_time, :exit_price, "
-            ":fees, :pnl, :closed_at_end)"
+            ":fees, :pnl, :closed_at_end, :decision_time)"
         )
         rows = [
             {
@@ -68,6 +70,7 @@ class BacktestStore:
                 "fees": t.fees,
                 "pnl": t.pnl,
                 "closed_at_end": t.closed_at_end,
+                "decision_time": t.decision_time,
             }
             for seq, t in enumerate(trades)
         ]
@@ -88,7 +91,8 @@ class BacktestStore:
                 return None
             rows = conn.execute(
                 text(
-                    "select side, entry_time, entry_price, exit_time, exit_price, fees, pnl, closed_at_end "
+                    "select side, entry_time, entry_price, exit_time, exit_price, fees, pnl, "
+                    "closed_at_end, decision_time "
                     "from research.backtest_trade where run_id = :id order by seq"
                 ),
                 {"id": run_id},

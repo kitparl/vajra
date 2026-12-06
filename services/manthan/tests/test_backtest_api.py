@@ -174,3 +174,35 @@ def test_live_edge_snapshot_candle_dropped(migrated: DatabaseSettings) -> None:
 
     assert edge["metrics"]["candle_count"] == 6  # core returned candles 0..6; newest dropped
     assert past["metrics"]["candle_count"] == 6  # end before the live edge: candles 0..5 all kept
+
+
+def test_store_reads_old_rows_without_decision_time(client: TestClient, migrated: DatabaseSettings) -> None:
+    run_id = client.post("/api/v1/backtests", json=_body()).json()["run_id"]
+    engine = create_engine_from(migrated)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text("update research.backtest_trade set decision_time = null where run_id = :r"), {"r": run_id}
+            )
+    finally:
+        engine.dispose()
+
+    [trade] = client.get(f"/api/v1/backtests/{run_id}").json()["trades"]
+    assert trade["decision_time"] is None
+
+
+def test_post_backtest_returns_decision_time(client: TestClient) -> None:
+    body = client.post("/api/v1/backtests", json=_body()).json()
+    stored = client.get(f"/api/v1/backtests/{body['run_id']}").json()
+
+    assert body["trades"][0]["decision_time"] == "2026-01-01T00:04:00+00:00"
+    assert stored["trades"] == body["trades"]
+
+
+def test_empty_range_reported_before_strategy_params(migrated: DatabaseSettings) -> None:
+    now = START - timedelta(days=1)  # whole range is in the future: no closed candles
+    with _client(migrated, _core(), now) as c:
+        response = c.post("/api/v1/backtests", json=_body(fast=5, slow=3))
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "range contains no closed candles"

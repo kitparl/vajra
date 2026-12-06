@@ -192,6 +192,9 @@ services:
       DB_USER: research_svc
       DB_PASSWORD: ${RESEARCH_DB_PASSWORD}
       CORE_BASE_URL: http://core-service:8081
+      ARTIFACTS_DIR: /artifacts
+    # Model artifacts (Phase 6) live on the laptop in the git-ignored research-artifacts/ folder.
+    volumes: ["../../research-artifacts:/artifacts"]
     depends_on: { postgres: { condition: service_healthy } }
     restart: unless-stopped
     healthcheck: *python-health

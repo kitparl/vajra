@@ -155,3 +155,62 @@ def test_backtest_skips_decisions_across_gap() -> None:
 
     assert len(run_backtest(base, SmaCross(2, 3), D(1), D(0), D(0)).trades) == 1
     assert run_backtest(gapped, SmaCross(2, 3), D(1), D(0), D(0)).trades == []
+
+
+def test_trade_records_decision_candle_time() -> None:
+    [trade] = run_backtest(_series(CROSS_ROWS), SmaCross(2, 3), D(1), D(0), D(0)).trades
+
+    assert trade.decision_time == T0 + timedelta(minutes=4)
+    assert trade.entry_time == T0 + timedelta(minutes=5)
+
+
+def test_trade_decision_time_kept_when_gap_before_fill_candle() -> None:
+    base = _series(list(CROSS_ROWS))
+    # hole between the decision candle (minute 4) and the fill candle: fill moves to minute 15
+    gapped = [*base[:5], *(replace(c, open_time=c.open_time + timedelta(minutes=10)) for c in base[5:])]
+
+    [trade] = run_backtest(gapped, SmaCross(2, 3), D(1), D(0), D(0)).trades
+
+    assert trade.decision_time == T0 + timedelta(minutes=4)
+    assert trade.entry_time == T0 + timedelta(minutes=15)
+
+
+def test_entry_filter_blocks_only_entries() -> None:
+    series = _series(CROSS_ROWS)
+    calls: list[tuple[int, datetime]] = []
+
+    def veto(closed: object, decision_time: datetime) -> bool:
+        calls.append((len(closed), decision_time))  # type: ignore[arg-type]
+        return False
+
+    result = run_backtest(series, SmaCross(2, 3), D(1), D(0), D(0), entry_filter=veto)
+
+    assert result.trades == []
+    assert result.blocked_entries == 1
+    # called once, for the BUY at minute 4, with exactly the candles decide() saw (slow + 1 = 4 of them)
+    assert calls == [(4, T0 + timedelta(minutes=4))]
+
+
+def test_entry_filter_not_called_for_exits() -> None:
+    seen: list[datetime] = []
+
+    def allow(closed: object, decision_time: datetime) -> bool:
+        seen.append(decision_time)
+        return True
+
+    result = run_backtest(_series(CROSS_ROWS), SmaCross(2, 3), D(1), D(0), D(0), entry_filter=allow)
+
+    assert len(result.trades) == 1  # the SELL at minute 6 happened, but never reached the filter
+    assert seen == [T0 + timedelta(minutes=4)]
+    assert result.blocked_entries == 0
+
+
+def test_default_filter_results_unchanged() -> None:
+    series = _series(CROSS_ROWS)
+    plain_run = run_backtest(series, SmaCross(2, 3), D("0.001"), D("0.0005"), D("2"))
+    allow_run = run_backtest(
+        series, SmaCross(2, 3), D("0.001"), D("0.0005"), D("2"), entry_filter=lambda _closed, _at: True
+    )
+
+    assert allow_run == plain_run
+    assert plain_run.blocked_entries == 0

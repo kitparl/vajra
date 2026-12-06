@@ -1,6 +1,6 @@
 """Pure backtester: replays closed candles through a strategy with next-open fills, slippage and fees."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -36,6 +36,7 @@ class Trade:
     fees: Decimal
     pnl: Decimal  # net of both fees
     closed_at_end: bool
+    decision_time: datetime | None = None  # open time of the decision candle; None only for rows stored before 0003
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,7 @@ class BacktestResult:
     max_drawdown: Decimal
     win_rate: Decimal | None
     funding_included: bool = False
+    blocked_entries: int = 0  # BUY entries vetoed by the entry filter
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,7 @@ class _Entry:
     time: datetime
     price: Decimal
     fee: Decimal
+    decision_time: datetime
 
 
 def run_backtest(
@@ -65,8 +68,12 @@ def run_backtest(
     fee_rate: Decimal,
     slippage_bps: Decimal,
     size: int = 1,
+    entry_filter: Callable[[Sequence[Candle], datetime], bool] | None = None,
 ) -> BacktestResult:
-    """Decide on each closed candle, fill at the next candle's open. Long-only, one position at a time."""
+    """Decide on each closed candle, fill at the next candle's open. Long-only, one position at a time.
+
+    `entry_filter(closed_candles, decision_time)` is asked only when a BUY entry would be taken; False skips it.
+    """
     if len(candles) < strategy.min_candles + 1:
         raise NotEnoughCandles(f"not enough candles: need {strategy.min_candles + 1}, got {len(candles)}")
 
@@ -77,6 +84,7 @@ def run_backtest(
     realised = Decimal(0)  # net of all fees paid so far (entry fee of an open position included)
     peak = Decimal(0)
     max_drawdown = Decimal(0)
+    blocked = 0
 
     def fee_for(price: Decimal) -> Decimal:
         return fee_rate * notional * price
@@ -96,6 +104,7 @@ def run_backtest(
                 entry.fee + exit_fee,
                 gross - entry.fee - exit_fee,
                 closed_at_end,
+                entry.decision_time,
             )
         )
         realised += gross - exit_fee
@@ -111,11 +120,15 @@ def run_backtest(
     for i in range(last):
         track(candles[i].close)
         # the strategy only reads its last `slow + 1` candles, so pass just that tail (O(1) per step, not O(n))
-        side = strategy.decide(candles[max(0, i - strategy.slow) : i + 1], 1 if entry else 0)
+        closed = candles[max(0, i - strategy.slow) : i + 1]
+        side = strategy.decide(closed, 1 if entry else 0)
         nxt = candles[i + 1]
         if side == "BUY" and entry is None:
+            if entry_filter is not None and not entry_filter(closed, candles[i].open_time):
+                blocked += 1
+                continue
             price = nxt.open * up
-            entry = _Entry(nxt.open_time, price, fee_for(price))
+            entry = _Entry(nxt.open_time, price, fee_for(price), candles[i].open_time)
             realised -= entry.fee
         elif side == "SELL" and entry is not None:
             close_trade(nxt.open_time, nxt.open * down, False)
@@ -137,4 +150,5 @@ def run_backtest(
         net_pnl=net,
         max_drawdown=max_drawdown,
         win_rate=Decimal(wins) / Decimal(len(trades)) if trades else None,
+        blocked_entries=blocked,
     )

@@ -136,6 +136,7 @@ services:
       GATEWAY_COOKIE_SECURE: ${GATEWAY_COOKIE_SECURE:-true}
       CORE_BASE_URL: http://core-service:8081
       RISK_BASE_URL: http://risk-service:8082
+      SIGNAL_BASE_URL: http://signal-service:8091
       RISK_API_TOKEN: ${RISK_API_TOKEN}
       KAFKA_BOOTSTRAP: kafka:9092
       GATEWAY_UI_ORIGIN: ${GATEWAY_UI_ORIGIN:-http://localhost:8088}
@@ -178,6 +179,10 @@ services:
       SMA_SLOW: ${SMA_SLOW:-60}
       SMA_SYMBOL: ${SMA_SYMBOL:-BTCUSD}
       CORE_BASE_URL: http://core-service:8081
+      SHADOW_MODEL: ${SHADOW_MODEL:-disabled}
+      SHADOW_MODEL_DIR: /models/shadow
+    # Shadow model bundle (Phase 6 slice 2), exported from research-service; read-only, never written by the service.
+    volumes: ["${SHADOW_MODEL_HOST_DIR:-../../models/shadow}:/models/shadow:ro"]
     depends_on: { postgres: { condition: service_healthy } }
     mem_limit: 256m
     restart: unless-stopped

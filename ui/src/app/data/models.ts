@@ -243,3 +243,33 @@ export interface PlaceOrderResult {
   status: number;
   order: Order;
 }
+
+export interface ShadowGroup {
+  trades: number;
+  /** Decimal string; may be long or in exponent form. */
+  net_pnl: string;
+  fees: string;
+  win_rate: string | null;
+}
+
+export interface ShadowSummary {
+  model: { name: string | null; version: number | null; loaded: boolean; reason: string | null };
+  enabled: boolean;
+  since: string | null;
+  counts: { decisions: number; allowed: number; blocked: number; open: number; no_features: number; error: number };
+  allowed: ShadowGroup;
+  blocked: ShadowGroup;
+  all: ShadowGroup;
+}
+
+export interface ShadowDecision {
+  model_version: number;
+  decision_time: string;
+  probability: number | null;
+  would_allow: boolean | null;
+  status: 'open' | 'closed' | 'no_features' | 'error';
+  reason: string | null;
+  entry_price: string | null;
+  exit_price: string | null;
+  net_pnl: string | null;
+}

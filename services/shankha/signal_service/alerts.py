@@ -4,6 +4,8 @@ from datetime import datetime
 from sqlalchemy import Connection, Engine, text
 
 SIGNAL_EXPIRED = "SIGNAL_EXPIRED"
+SHADOW_MODEL_UNAVAILABLE = "SHADOW_MODEL_UNAVAILABLE"
+SHADOW_ERROR = "SHADOW_ERROR"
 WARN = "WARN"
 
 
@@ -34,6 +36,11 @@ class AlertOutbox:
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+
+    def insert(self, created_at: datetime, code: str, severity: str, message: str) -> None:
+        """For alerts with no event to commit together with."""
+        with self._engine.begin() as conn:
+            insert_alert(conn, created_at, code, severity, message)
 
     def unpublished(self, limit: int) -> list[AlertRow]:
         sql = text(

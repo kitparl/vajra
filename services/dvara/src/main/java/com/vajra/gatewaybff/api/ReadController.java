@@ -2,6 +2,7 @@ package com.vajra.gatewaybff.api;
 
 import com.vajra.gatewaybff.upstream.CoreClient;
 import com.vajra.gatewaybff.upstream.RiskClient;
+import com.vajra.gatewaybff.upstream.SignalClient;
 import java.util.List;
 import java.util.stream.StreamSupport;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -11,17 +12,19 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Read-only passthrough of core and risk data for the terminal UI. Bodies stay JSON nodes. */
+/** Read-only passthrough of core, risk and signal (shadow) data for the terminal UI. Bodies stay JSON nodes. */
 @RestController
 class ReadController {
 
     private final CoreClient core;
     private final RiskClient risk;
+    private final SignalClient signal;
     private final JsonMapper mapper;
 
-    ReadController(CoreClient core, RiskClient risk, JsonMapper mapper) {
+    ReadController(CoreClient core, RiskClient risk, SignalClient signal, JsonMapper mapper) {
         this.core = core;
         this.risk = risk;
+        this.signal = signal;
         this.mapper = mapper;
     }
 
@@ -84,5 +87,15 @@ class ReadController {
     @GetMapping("/api/v1/risk/rejections")
     JsonNode riskRejections(@RequestParam(required = false) String limit) {
         return risk.rejections(limit);
+    }
+
+    @GetMapping("/api/v1/shadow/summary")
+    JsonNode shadowSummary() {
+        return signal.shadowSummary();
+    }
+
+    @GetMapping("/api/v1/shadow/decisions")
+    JsonNode shadowDecisions(@RequestParam(required = false) String limit) {
+        return signal.shadowDecisions(limit);
     }
 }

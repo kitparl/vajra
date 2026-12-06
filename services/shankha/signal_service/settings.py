@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, model_validator
@@ -30,3 +31,10 @@ class StrategySettings(BaseSettings):
         if self.strategy == "sma_cross" and not self.core_base_url:
             raise ValueError("CORE_BASE_URL is required when STRATEGY is sma_cross")
         return self
+
+
+class ShadowSettings(BaseSettings):
+    """Read from env vars SHADOW_MODEL, SHADOW_MODEL_DIR. Shadow only observes; it never trades."""
+
+    shadow_model: Literal["enabled", "disabled"] = "disabled"
+    shadow_model_dir: Path = Path("/models/shadow")

@@ -1,0 +1,300 @@
+"""Shadow book: a fully virtual, long-only SMA book that records what the shadow model would have done.
+
+It reads closed candles and writes only signal.shadow_decision. It never touches signals, positions or orders.
+Fills follow `run_backtest`: entry and exit at the next candle's open with adverse slippage, fees on both legs.
+"""
+
+import json
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, fields, replace
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlalchemy import Engine, text
+from vajra_strategies import Candle, SmaCross
+from vajra_strategies.features import entry_features, history_needed
+from vajra_strategies.fills import entry_price, exit_price, trade_pnl
+
+from signal_service.shadow_model import ShadowModel
+
+OPEN = "open"
+CLOSED = "closed"
+NO_FEATURES = "no_features"
+ERROR = "error"
+HISTORY_GAP = "history_gap"
+_MINUTE = timedelta(minutes=1)
+_MAX_REASON = 200
+
+
+@dataclass(frozen=True)
+class ShadowState:
+    """What start-up loaded. enabled is the SHADOW_MODEL switch; model is None when shadow is not running."""
+
+    enabled: bool
+    model: ShadowModel | None
+    reason: str | None
+
+
+@dataclass(frozen=True)
+class ShadowDecision:
+    id: UUID
+    model_name: str
+    model_version: int
+    symbol: str
+    signal_id: UUID | None
+    decision_time: datetime
+    created_at: datetime
+    probability: float | None
+    would_allow: bool | None
+    features: dict[str, float] | None
+    status: str
+    reason: str | None = None
+    entry_time: datetime | None = None
+    entry_price: Decimal | None = None
+    exit_decision_time: datetime | None = None
+    exit_time: datetime | None = None
+    exit_price: Decimal | None = None
+    gross_pnl: Decimal | None = None
+    fees: Decimal | None = None
+    net_pnl: Decimal | None = None
+
+
+_COLUMNS = [f.name for f in fields(ShadowDecision)]
+_MUTABLE = _COLUMNS[_COLUMNS.index("status") :]
+
+
+def _group(trades: int, net: Decimal, fees: Decimal, wins: int) -> dict[str, Any]:
+    return {
+        "trades": trades,
+        "net_pnl": net,
+        "fees": fees,
+        "win_rate": Decimal(wins) / Decimal(trades) if trades else None,
+    }
+
+
+class ShadowStore:
+    """Table signal.shadow_decision."""
+
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def open_decision(self, model_name: str, model_version: int, symbol: str) -> ShadowDecision | None:
+        sql = text(
+            f"select {', '.join(_COLUMNS)} from signal.shadow_decision "
+            "where model_name = :n and model_version = :v and symbol = :s and status = 'open'"
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(sql, {"n": model_name, "v": model_version, "s": symbol}).first()
+        return ShadowDecision(*row) if row else None
+
+    def exists(self, model_name: str, model_version: int, symbol: str, decision_time: datetime) -> bool:
+        sql = text(
+            "select exists (select 1 from signal.shadow_decision "
+            "where model_name = :n and model_version = :v and symbol = :s and decision_time = :t)"
+        )
+        with self._engine.connect() as conn:
+            params = {"n": model_name, "v": model_version, "s": symbol, "t": decision_time}
+            return bool(conn.execute(sql, params).scalar())
+
+    def insert(self, decision: ShadowDecision) -> None:
+        """A unique conflict (same candle, or a second open row) means it is already recorded: do nothing."""
+        values = ", ".join("cast(:features as jsonb)" if c == "features" else f":{c}" for c in _COLUMNS)
+        sql = text(
+            f"insert into signal.shadow_decision ({', '.join(_COLUMNS)}) values ({values}) on conflict do nothing"
+        )
+        params = vars(decision) | {"features": json.dumps(decision.features) if decision.features else None}
+        with self._engine.begin() as conn:
+            conn.execute(sql, params)
+
+    def update(self, decision: ShadowDecision) -> None:
+        assignments = ", ".join(f"{c} = :{c}" for c in _MUTABLE)
+        sql = text(f"update signal.shadow_decision set {assignments} where id = :id")
+        with self._engine.begin() as conn:
+            conn.execute(sql, {c: getattr(decision, c) for c in [*_MUTABLE, "id"]})
+
+    def summary(self, model_name: str, model_version: int) -> dict[str, Any]:
+        """Counts over all rows of one model version; P&L groups over its closed rows only."""
+        params = {"n": model_name, "v": model_version}
+        where = "where model_name = :n and model_version = :v"
+        counts_sql = text(
+            "select count(*), count(*) filter (where would_allow), count(*) filter (where not would_allow), "
+            "count(*) filter (where status = 'open'), count(*) filter (where status = 'no_features'), "
+            f"count(*) filter (where status = 'error'), min(decision_time) from signal.shadow_decision {where}"
+        )
+        groups_sql = text(
+            "select would_allow, count(*), coalesce(sum(net_pnl), 0), coalesce(sum(fees), 0), "
+            f"count(*) filter (where net_pnl > 0) from signal.shadow_decision {where} and status = 'closed' "
+            "group by would_allow"
+        )
+        with self._engine.connect() as conn:
+            decisions, allowed, blocked, open_, no_features, error, since = conn.execute(counts_sql, params).one()
+            groups = {
+                allow: (n, Decimal(net), Decimal(fee), wins)
+                for allow, n, net, fee, wins in conn.execute(groups_sql, params)
+            }
+        empty = (0, Decimal(0), Decimal(0), 0)
+        allow_g, block_g = groups.get(True, empty), groups.get(False, empty)
+        totals = tuple(a + b for a, b in zip(allow_g, block_g, strict=True))
+        return {
+            "since": since,
+            "counts": {
+                "decisions": decisions,
+                "allowed": allowed,
+                "blocked": blocked,
+                "open": open_,
+                "no_features": no_features,
+                "error": error,
+            },
+            "allowed": _group(*allow_g),
+            "blocked": _group(*block_g),
+            "all": _group(*totals),
+        }
+
+    def decisions(self, limit: int) -> list[dict[str, Any]]:
+        """Newest first, across every model version."""
+        sql = text(
+            "select model_version, decision_time, probability, would_allow, status, reason, "
+            "entry_price, exit_price, net_pnl from signal.shadow_decision "
+            "order by decision_time desc, created_at desc limit :limit"
+        )
+        with self._engine.connect() as conn:
+            return [dict(row._mapping) for row in conn.execute(sql, {"limit": limit})]
+
+
+class ShadowBook:
+    """One model, one symbol. Flat until `decide(closed, 0)` says BUY; long until `decide(closed, 1)` says SELL.
+
+    Independent of core's real position, so risk rejections or the kill switch do not change its outcomes.
+    """
+
+    def __init__(
+        self, engine: Engine, model: ShadowModel, strategy: SmaCross, symbol: str, clock: Callable[[], datetime]
+    ) -> None:
+        self._store = ShadowStore(engine)
+        self._model = model
+        self._strategy = strategy
+        self._symbol = symbol
+        self._clock = clock
+        self._checked: tuple[UUID, datetime] | None = None  # (open row, newest candle already checked for SELL)
+
+    def history_start(self) -> datetime | None:
+        """Oldest candle open time the open decision still needs; None when the book is flat."""
+        row = self._open()
+        return None if row is None else self._needed_from(row)
+
+    def step(self, closed: Sequence[Candle], signal_id_for: Callable[[datetime], UUID | None]) -> None:
+        """Advance the open decision with the closed candles, then, if flat, record a BUY on the newest one."""
+        row = self._open()
+        if row is not None:
+            row = self._advance(row, closed)
+        if row is None or row.status != OPEN:
+            self._maybe_enter(closed, signal_id_for)
+
+    def _open(self) -> ShadowDecision | None:
+        return self._store.open_decision(self._model.name, self._model.version, self._symbol)
+
+    def _needed_from(self, row: ShadowDecision) -> datetime:
+        """Oldest candle needed: the fill candle's predecessor, or `slow` candles before the next SELL check."""
+        slow_span = self._strategy.slow * _MINUTE
+        if row.exit_decision_time is not None:
+            return row.exit_decision_time
+        if row.entry_time is None:
+            return row.decision_time - slow_span
+        if self._checked is not None and self._checked[0] == row.id:
+            return self._checked[1] + _MINUTE - slow_span
+        return row.entry_time - slow_span
+
+    def _advance(self, row: ShadowDecision, closed: Sequence[Candle]) -> ShadowDecision:
+        if closed[0].open_time > self._needed_from(row):
+            failed = replace(row, status=ERROR, reason=HISTORY_GAP)
+            self._store.update(failed)
+            return failed
+        updated = row
+        if updated.entry_time is None:
+            updated = self._fill_entry(updated, closed)
+        if updated.entry_time is not None and updated.exit_decision_time is None:
+            updated = self._find_exit(updated, closed)
+        if updated.exit_decision_time is not None:
+            updated = self._fill_exit(updated, closed)
+        if updated != row:
+            self._store.update(updated)
+        if updated.entry_time is not None and updated.exit_decision_time is None:
+            self._checked = (updated.id, closed[-1].open_time)
+        return updated
+
+    def _fill_entry(self, row: ShadowDecision, closed: Sequence[Candle]) -> ShadowDecision:
+        nxt = next((c for c in closed if c.open_time > row.decision_time), None)
+        if nxt is None:
+            return row
+        return replace(row, entry_time=nxt.open_time, entry_price=entry_price(nxt.open, self._model.slippage_bps))
+
+    def _find_exit(self, row: ShadowDecision, closed: Sequence[Candle]) -> ShadowDecision:
+        """Check every candle from the entry candle on (as `run_backtest` does) not yet checked by this instance."""
+        assert row.entry_time is not None
+        first = row.entry_time
+        if self._checked is not None and self._checked[0] == row.id:
+            first = max(first, self._checked[1] + _MINUTE)
+        slow = self._strategy.slow
+        for index, candle in enumerate(closed):
+            if candle.open_time < first:
+                continue
+            if self._strategy.decide(closed[max(0, index - slow) : index + 1], 1) == "SELL":
+                return replace(row, exit_decision_time=candle.open_time)
+        return row
+
+    def _fill_exit(self, row: ShadowDecision, closed: Sequence[Candle]) -> ShadowDecision:
+        assert row.entry_price is not None and row.exit_decision_time is not None
+        nxt = next((c for c in closed if c.open_time > row.exit_decision_time), None)
+        if nxt is None:
+            return row
+        price = exit_price(nxt.open, self._model.slippage_bps)
+        pnl = trade_pnl(row.entry_price, price, self._model.fee_rate, self._model.contract_value)
+        return replace(
+            row,
+            exit_time=nxt.open_time,
+            exit_price=price,
+            gross_pnl=pnl.gross,
+            fees=pnl.fees,
+            net_pnl=pnl.net,
+            status=CLOSED,
+        )
+
+    def _maybe_enter(self, closed: Sequence[Candle], signal_id_for: Callable[[datetime], UUID | None]) -> None:
+        if self._strategy.decide(closed, 0) != "BUY":
+            return
+        model = self._model
+        decision_time = closed[-1].open_time
+        if self._store.exists(model.name, model.version, self._symbol, decision_time):
+            return
+        slow = self._strategy.slow
+        features = entry_features(closed[-history_needed(slow) :], self._strategy.fast, slow)
+        row = ShadowDecision(
+            id=uuid4(),
+            model_name=model.name,
+            model_version=model.version,
+            symbol=self._symbol,
+            signal_id=signal_id_for(decision_time),
+            decision_time=decision_time,
+            created_at=self._clock(),
+            probability=None,
+            would_allow=None,
+            features=None,
+            status=NO_FEATURES,
+        )
+        if features is None:
+            self._store.insert(row)
+            return
+        try:
+            probability = model.probability(features)
+        except Exception as exc:
+            self._store.insert(
+                replace(row, features=features, status=ERROR, reason=f"model error: {exc}"[:_MAX_REASON])
+            )
+            raise
+        self._store.insert(
+            replace(
+                row, probability=probability, would_allow=probability >= model.threshold, features=features, status=OPEN
+            )
+        )

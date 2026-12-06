@@ -1,0 +1,152 @@
+import uuid
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from signal_service.main import create_app
+from signal_service.settings import HeartbeatSettings, StrategySettings
+from signal_service.shadow_book import ShadowState
+from sqlalchemy import Engine, text
+from vajra_common.db import create_engine_from
+from vajra_common.migrations import run_migrations
+from vajra_common.settings import DatabaseSettings
+
+SERVICE_ROOT = Path(__file__).resolve().parents[1]
+T0 = datetime(2026, 1, 1, 8, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def engine(settings: DatabaseSettings) -> Iterator[Engine]:
+    run_migrations(SERVICE_ROOT / "alembic.ini", settings)
+    eng = create_engine_from(settings)
+    with eng.begin() as conn:
+        conn.execute(text("delete from signal.shadow_decision"))
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture
+def client(settings: DatabaseSettings, engine: Engine) -> TestClient:
+    unreachable = HeartbeatSettings(kafka_bootstrap="localhost:1")
+    return TestClient(create_app(settings, unreachable, StrategySettings(strategy="none")))
+
+
+def _loaded(fake_model: Any) -> ShadowState:
+    return ShadowState(enabled=True, model=fake_model(), reason=None)
+
+
+def _seed(
+    engine: Engine,
+    minute: int,
+    *,
+    version: int = 1,
+    allow: bool | None = True,
+    status: str = "closed",
+    net: str | None = None,
+    fees: str | None = None,
+) -> None:
+    sql = text(
+        "insert into signal.shadow_decision (id, model_name, model_version, symbol, decision_time, created_at, "
+        "probability, would_allow, status, entry_price, exit_price, fees, net_pnl) values "
+        "(:id, 'tiny', :v, 'BTCUSD', :t, :t, 0.7, :allow, :status, 100, 101, :fees, :net)"
+    )
+    with engine.begin() as conn:
+        conn.execute(
+            sql,
+            {
+                "id": uuid.uuid4(),
+                "v": version,
+                "t": T0 + timedelta(minutes=minute),
+                "allow": allow,
+                "status": status,
+                "fees": fees,
+                "net": net,
+            },
+        )
+
+
+def test_summary_groups_allowed_blocked_all(client: TestClient, engine: Engine, fake_model: Any) -> None:
+    _seed(engine, 0, allow=True, net="10.5", fees="0.5")
+    _seed(engine, 1, allow=True, net="-4", fees="0.5")
+    _seed(engine, 2, allow=True, net="3", fees="0.5")
+    _seed(engine, 3, allow=False, net="-2", fees="0.25")
+    _seed(engine, 4, allow=False, net="6", fees="0.25")
+    _seed(engine, 5, allow=True, status="open")
+    _seed(engine, 6, allow=None, status="no_features")
+    _seed(engine, 7, version=2, allow=True, net="999", fees="9")  # another version: not in the groups
+    client.app.state.shadow = _loaded(fake_model)  # type: ignore[attr-defined]
+
+    response = client.get("/api/v1/shadow/summary")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["enabled"] is True
+    assert body["model"] == {"name": "tiny", "version": 1, "loaded": True, "reason": None}
+    assert datetime.fromisoformat(body["since"]) == T0
+    assert body["counts"] == {"decisions": 7, "allowed": 4, "blocked": 2, "open": 1, "no_features": 1, "error": 0}
+    assert {k: Decimal(v) for k, v in body["allowed"].items() if k != "trades"} == {
+        "net_pnl": Decimal("9.5"),
+        "fees": Decimal("1.5"),
+        "win_rate": Decimal(2) / Decimal(3),
+    }
+    assert body["allowed"]["trades"] == 3
+    assert body["blocked"]["trades"] == 2
+    assert Decimal(body["blocked"]["net_pnl"]) == Decimal("4")
+    assert Decimal(body["blocked"]["win_rate"]) == Decimal("0.5")
+    assert body["all"]["trades"] == 5
+    assert Decimal(body["all"]["net_pnl"]) == Decimal("13.5")
+    assert Decimal(body["all"]["fees"]) == Decimal("2")
+    assert Decimal(body["all"]["win_rate"]) == Decimal("0.6")
+
+
+def test_summary_when_disabled(client: TestClient, engine: Engine) -> None:
+    response = client.get("/api/v1/shadow/summary")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["enabled"] is False
+    assert body["model"] == {"name": None, "version": None, "loaded": False, "reason": None}
+    assert body["since"] is None
+    assert body["counts"] == {"decisions": 0, "allowed": 0, "blocked": 0, "open": 0, "no_features": 0, "error": 0}
+    assert body["all"] == {"trades": 0, "net_pnl": "0", "fees": "0", "win_rate": None}
+
+
+def test_summary_when_rejected_shows_reason(client: TestClient, engine: Engine) -> None:
+    client.app.state.shadow = ShadowState(enabled=True, model=None, reason="feature list mismatch")  # type: ignore[attr-defined]
+
+    body = client.get("/api/v1/shadow/summary").json()
+
+    assert body["enabled"] is True
+    assert body["model"]["loaded"] is False
+    assert body["model"]["reason"] == "feature list mismatch"
+    assert body["allowed"]["win_rate"] is None
+
+
+def test_decisions_newest_first_and_limit_422(client: TestClient, engine: Engine) -> None:
+    for minute in range(3):
+        _seed(engine, minute, version=minute + 1, net=str(minute), fees="0.1")
+
+    body = client.get("/api/v1/shadow/decisions", params={"limit": 2}).json()
+
+    assert [row["model_version"] for row in body] == [3, 2]
+    assert set(body[0]) == {
+        "model_version",
+        "decision_time",
+        "probability",
+        "would_allow",
+        "status",
+        "reason",
+        "entry_price",
+        "exit_price",
+        "net_pnl",
+    }
+    assert datetime.fromisoformat(body[0]["decision_time"]) == T0 + timedelta(minutes=2)
+    assert Decimal(body[0]["net_pnl"]) == 2
+    assert Decimal(body[0]["entry_price"]) == 100
+    assert len(client.get("/api/v1/shadow/decisions").json()) == 3
+    assert client.get("/api/v1/shadow/decisions", params={"limit": 0}).status_code == 422
+    assert client.get("/api/v1/shadow/decisions", params={"limit": 201}).status_code == 422

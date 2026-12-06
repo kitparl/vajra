@@ -46,6 +46,7 @@ vajra:
   upstream:
     core-base-url: ${CORE_BASE_URL:http://localhost:8081}
     risk-base-url: ${RISK_BASE_URL:http://localhost:8082}
+    signal-base-url: ${SIGNAL_BASE_URL:http://localhost:8091}
     risk-api-token: ${RISK_API_TOKEN:}
     timeout: PT3S
   live:

@@ -17,6 +17,8 @@ import {
   RiskLimit,
   RiskRejection,
   RiskStatus,
+  ShadowDecision,
+  ShadowSummary,
   Position,
   Quote,
   SymbolFill,
@@ -96,6 +98,15 @@ export class ApiService {
   /** Newest first. */
   alerts(limit = 50): Promise<Alert[]> {
     return this.get(`/alerts?limit=${limit}`);
+  }
+
+  shadowSummary(): Promise<ShadowSummary> {
+    return this.get('/shadow/summary');
+  }
+
+  /** Newest first. */
+  shadowDecisions(limit = 20): Promise<ShadowDecision[]> {
+    return this.get(`/shadow/decisions?limit=${limit}`);
   }
 
   /** Rejects with HttpErrorResponse (any non-2xx) or a TimeoutError; the caller decides what "unknown" means. */

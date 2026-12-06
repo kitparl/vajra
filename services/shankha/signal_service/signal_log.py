@@ -56,6 +56,14 @@ class SignalLog:
         with self._engine.connect() as conn:
             return bool(conn.execute(sql, {"s": strategy, "sym": symbol, "t": candle_time}).scalar())
 
+    def signal_id_for_candle(self, strategy: str, symbol: str, side: str, candle_time: datetime) -> UUID | None:
+        sql = text(
+            "select signal_id from signal.signal_log "
+            "where strategy = :s and symbol = :sym and side = :side and candle_time = :t"
+        )
+        with self._engine.connect() as conn:
+            return conn.execute(sql, {"s": strategy, "sym": symbol, "side": side, "t": candle_time}).scalar()
+
     def mark_expired(self, signal_id: UUID, at: datetime, alert_message: str) -> None:
         """Expire the row and queue its SIGNAL_EXPIRED alert in one transaction."""
         sql = text("update signal.signal_log set expired_at = :at where signal_id = :id")

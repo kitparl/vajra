@@ -1,11 +1,14 @@
 """Postgres 18 with the real init script; the service connects as its own role."""
 
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from testcontainers.community.postgres import PostgresContainer
 from vajra_common.settings import DatabaseSettings
+from vajra_strategies.features import FEATURE_NAMES
 
 SCHEMA = "signal"
 ROLE = f"{SCHEMA}_svc"
@@ -62,3 +65,28 @@ def postgres() -> Iterator[PostgresContainer]:
 @pytest.fixture(scope="module")
 def settings(postgres: PostgresContainer) -> DatabaseSettings:
     return _settings_for(postgres)
+
+
+@dataclass(frozen=True)
+class FakeShadowModel:
+    """Stands in for ShadowModel (same attributes and probability), without a trained model."""
+
+    p: float = 0.7
+    fail: bool = False
+    name: str = "tiny"
+    version: int = 1
+    threshold: float = 0.5
+    features: tuple[str, ...] = FEATURE_NAMES
+    fee_rate: Decimal = Decimal("0.0005")
+    slippage_bps: Decimal = Decimal("2")
+    contract_value: Decimal = Decimal("0.001")
+
+    def probability(self, features: dict[str, float]) -> float:
+        if self.fail:
+            raise RuntimeError("model broke")
+        return self.p
+
+
+@pytest.fixture(scope="session")
+def fake_model() -> type[FakeShadowModel]:
+    return FakeShadowModel

@@ -6,8 +6,8 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from vajra_strategies import Candle, Side, SmaCross
+from vajra_strategies.fills import entry_price, exit_price, leg_fee
 
-_BPS = Decimal(10_000)
 _MINUTE = timedelta(minutes=1)
 
 
@@ -78,7 +78,6 @@ def run_backtest(
         raise NotEnoughCandles(f"not enough candles: need {strategy.min_candles + 1}, got {len(candles)}")
 
     notional = size * contract_value
-    up, down = 1 + slippage_bps / _BPS, 1 - slippage_bps / _BPS
     trades: list[Trade] = []
     entry: _Entry | None = None
     realised = Decimal(0)  # net of all fees paid so far (entry fee of an open position included)
@@ -87,7 +86,7 @@ def run_backtest(
     blocked = 0
 
     def fee_for(price: Decimal) -> Decimal:
-        return fee_rate * notional * price
+        return leg_fee(price, fee_rate, contract_value, size)
 
     def close_trade(at: datetime, price: Decimal, closed_at_end: bool) -> None:
         nonlocal entry, realised
@@ -127,14 +126,15 @@ def run_backtest(
             if entry_filter is not None and not entry_filter(closed, candles[i].open_time):
                 blocked += 1
                 continue
-            price = nxt.open * up
+            price = entry_price(nxt.open, slippage_bps)
             entry = _Entry(nxt.open_time, price, fee_for(price), candles[i].open_time)
             realised -= entry.fee
         elif side == "SELL" and entry is not None:
-            close_trade(nxt.open_time, nxt.open * down, False)
+            close_trade(nxt.open_time, exit_price(nxt.open, slippage_bps), False)
     track(candles[last].close)
     if entry is not None:
-        close_trade(candles[last].open_time + _MINUTE, candles[last].close * down, True)  # that candle's close time
+        # fills at the last candle's close time
+        close_trade(candles[last].open_time + _MINUTE, exit_price(candles[last].close, slippage_bps), True)
         track(candles[last].close)
 
     net = sum((t.pnl for t in trades), Decimal(0))

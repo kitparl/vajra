@@ -9,6 +9,8 @@ dependencies = [
     "vajra-strategies",
     "uvicorn==0.54.0",
     "aiokafka==0.15.0",
+    "scikit-learn==1.9.1",
+    "skops==0.13.0",
 ]
 
 [build-system]

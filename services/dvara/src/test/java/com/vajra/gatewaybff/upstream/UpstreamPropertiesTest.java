@@ -10,7 +10,7 @@ class UpstreamPropertiesTest {
     @Test
     void blankOrMissingRiskTokenFailsFast() {
         for (String token : new String[] {null, "", "  "}) {
-            assertThatThrownBy(() -> new UpstreamProperties("http://core", "http://risk", token, Duration.ofSeconds(3), Duration.ofSeconds(10), Duration.ofSeconds(15)))
+            assertThatThrownBy(() -> new UpstreamProperties("http://core", "http://risk", "http://signal", token, Duration.ofSeconds(3), Duration.ofSeconds(10), Duration.ofSeconds(15)))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("RISK_API_TOKEN");
         }
@@ -19,7 +19,7 @@ class UpstreamPropertiesTest {
     @Test
     void nonPositiveWriteTimeoutFailsFast() {
         for (Duration bad : new Duration[] {Duration.ZERO, Duration.ofSeconds(-1)}) {
-            assertThatThrownBy(() -> new UpstreamProperties("http://core", "http://risk", "t", Duration.ofSeconds(3), bad, Duration.ofSeconds(15)))
+            assertThatThrownBy(() -> new UpstreamProperties("http://core", "http://risk", "http://signal", "t", Duration.ofSeconds(3), bad, Duration.ofSeconds(15)))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("write-timeout");
         }
@@ -28,9 +28,18 @@ class UpstreamPropertiesTest {
     @Test
     void nonPositiveRiskWriteTimeoutFailsFast() {
         for (Duration bad : new Duration[] {Duration.ZERO, Duration.ofSeconds(-1)}) {
-            assertThatThrownBy(() -> new UpstreamProperties("http://core", "http://risk", "t", Duration.ofSeconds(3), Duration.ofSeconds(10), bad))
+            assertThatThrownBy(() -> new UpstreamProperties("http://core", "http://risk", "http://signal", "t", Duration.ofSeconds(3), Duration.ofSeconds(10), bad))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("risk-write-timeout");
+        }
+    }
+
+    @Test
+    void blankOrMissingSignalBaseUrlFailsFast() {
+        for (String url : new String[] {null, "", "  "}) {
+            assertThatThrownBy(() -> new UpstreamProperties("http://core", "http://risk", url, "t", Duration.ofSeconds(3), Duration.ofSeconds(10), Duration.ofSeconds(15)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("SIGNAL_BASE_URL");
         }
     }
 }

@@ -41,6 +41,10 @@ class ReadApiIT {
     private static final Map<String, StubResponse> RISK_ROUTES = new ConcurrentHashMap<>();
     private static final List<String> RISK_AUTH_HEADERS = new CopyOnWriteArrayList<>();
     private static final HttpServer RISK = start(freePort(), RISK_ROUTES, RISK_AUTH_HEADERS);
+    private static final int SIGNAL_PORT = freePort();
+    private static final Map<String, StubResponse> SIGNAL_ROUTES = new ConcurrentHashMap<>();
+    private static final List<String> SIGNAL_AUTH_HEADERS = new CopyOnWriteArrayList<>();
+    private static volatile HttpServer signal = start(SIGNAL_PORT, SIGNAL_ROUTES, SIGNAL_AUTH_HEADERS);
     private static volatile HttpServer core = start(CORE_PORT, CORE_ROUTES, CORE_REQUESTS);
 
     @Container
@@ -51,6 +55,7 @@ class ReadApiIT {
         TestDatabase.registerAsServiceRole(POSTGRES, registry);
         registry.add("vajra.upstream.core-base-url", () -> "http://localhost:" + CORE_PORT);
         registry.add("vajra.upstream.risk-base-url", () -> "http://localhost:" + RISK.getAddress().getPort());
+        registry.add("vajra.upstream.signal-base-url", () -> "http://localhost:" + SIGNAL_PORT);
         registry.add("vajra.upstream.risk-api-token", () -> RISK_TOKEN);
         registry.add("vajra.upstream.timeout", () -> "PT1S");
         registry.add("vajra.alert.watch-interval", () -> "PT1H"); // keep the alert watcher out of the call counts
@@ -68,6 +73,11 @@ class ReadApiIT {
         CORE_REQUESTS.clear();
         RISK_ROUTES.clear();
         RISK_AUTH_HEADERS.clear();
+        SIGNAL_ROUTES.clear();
+        SIGNAL_AUTH_HEADERS.clear();
+        if (signal == null) {
+            signal = start(SIGNAL_PORT, SIGNAL_ROUTES, SIGNAL_AUTH_HEADERS);
+        }
         if (core == null) {
             core = start(CORE_PORT, CORE_ROUTES, CORE_REQUESTS);
         }
@@ -77,6 +87,9 @@ class ReadApiIT {
     @AfterAll
     static void stop() {
         RISK.stop(0);
+        if (signal != null) {
+            signal.stop(0);
+        }
         if (core != null) {
             core.stop(0);
         }
@@ -91,6 +104,52 @@ class ReadApiIT {
                 "/api/v1/risk/limits", "/api/v1/risk/rejections")) {
             assertThat(client.get(path).statusCode()).as(path).isEqualTo(401);
         }
+    }
+
+    @Test
+    void shadowRequiresLogin() throws Exception {
+        Client client = new Client(port);
+        for (String path : List.of("/api/v1/shadow/summary", "/api/v1/shadow/decisions")) {
+            assertThat(client.get(path).statusCode()).as(path).isEqualTo(401);
+        }
+    }
+
+    @Test
+    void shadowSummaryPassesThrough() throws Exception {
+        String body = "{\"decisions\":3,\"agreement\":\"0.66\"}";
+        SIGNAL_ROUTES.put("/api/v1/shadow/summary", new StubResponse(200, body));
+        Client client = loggedIn();
+
+        HttpResponse<String> response = client.get("/api/v1/shadow/summary");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo(body);
+        assertThat(SIGNAL_AUTH_HEADERS).containsExactly("null");
+    }
+
+    @Test
+    void shadowDecisionsPassesLimit() throws Exception {
+        SIGNAL_ROUTES.put("/api/v1/shadow/decisions?limit=5", new StubResponse(200, "[{\"id\":1}]"));
+        SIGNAL_ROUTES.put("/api/v1/shadow/decisions", new StubResponse(200, "[]"));
+        SIGNAL_ROUTES.put("/api/v1/shadow/decisions?limit=999", new StubResponse(422, "{\"detail\":\"bad\"}"));
+        Client client = loggedIn();
+
+        assertThat(client.get("/api/v1/shadow/decisions?limit=5").body()).isEqualTo("[{\"id\":1}]");
+        assertThat(client.get("/api/v1/shadow/decisions").body()).isEqualTo("[]");
+        HttpResponse<String> bad = client.get("/api/v1/shadow/decisions?limit=999");
+        assertThat(bad.statusCode()).isEqualTo(422);
+    }
+
+    @Test
+    void shadowSummaryUpstreamDownIs503() throws Exception {
+        Client client = loggedIn();
+        signal.stop(0);
+        signal = null;
+
+        HttpResponse<String> response = client.get("/api/v1/shadow/summary");
+
+        assertThat(response.statusCode()).isEqualTo(503);
+        assertThat(response.body()).isEqualTo("{\"error\":\"UPSTREAM_UNAVAILABLE\",\"upstream\":\"signal\"}");
     }
 
     @Test

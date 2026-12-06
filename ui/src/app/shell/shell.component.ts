@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, Type, ViewContainerRef, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { AlertsPanelComponent } from '../alerts/alerts-panel.component';
 import { AlertsService } from '../alerts/alerts.service';
 import { ChartComponent } from '../chart/chart.component';
@@ -10,7 +10,7 @@ import { TicketComponent } from '../ticket/ticket.component';
 import { WatchlistComponent } from '../watchlist/watchlist.component';
 import { TopBarComponent } from './top-bar.component';
 
-const PANELS = ['Watchlist', 'Chart', 'Ticket', 'Orders', 'Positions', 'Risk', 'Alerts'] as const;
+const PANELS = ['Watchlist', 'Chart', 'Ticket', 'Orders', 'Positions', 'Risk', 'Alerts', 'Shadow'] as const;
 type Panel = (typeof PANELS)[number];
 
 @Component({
@@ -37,6 +37,9 @@ type Panel = (typeof PANELS)[number];
             @case ('Positions') { <app-positions /> }
             @case ('Risk') { <app-risk-panel /> }
             @case ('Alerts') { <app-alerts-panel /> }
+            @case ('Shadow') {
+              <ng-container #shadowHost /> @if (!shadowLoaded()) { <p class="muted">Loading shadow…</p> }
+            }
             @default { <p class="muted">Coming soon</p> }
           }
         </section>
@@ -58,8 +61,8 @@ type Panel = (typeof PANELS)[number];
     @media (min-width: 1024px) {
       .tabs { display: none; }
       .grid { display: grid; gap: var(--space-3); grid-template-columns: 260px 1fr 360px;
-        grid-template-rows: auto 1fr 1fr auto auto;
-        grid-template-areas: 'watch chart ticket' 'watch chart orders' 'watch chart positions' 'risk risk risk' 'alerts alerts alerts'; }
+        grid-template-rows: auto 1fr 1fr auto auto auto;
+        grid-template-areas: 'watch chart ticket' 'watch chart orders' 'watch chart positions' 'risk risk risk' 'alerts alerts alerts' 'shadow shadow shadow'; }
       .panel { display: block; }
       .watchlist { grid-area: watch; }
       .chart { grid-area: chart; }
@@ -68,12 +71,17 @@ type Panel = (typeof PANELS)[number];
       .positions { grid-area: positions; }
       .risk { grid-area: risk; }
       .alerts { grid-area: alerts; }
+      .shadow { grid-area: shadow; }
     }
   `,
 })
 export class ShellComponent {
   protected readonly panels = PANELS;
   protected readonly active = signal<Panel>('Watchlist');
+  /** Shadow is a lazy chunk to keep the initial bundle under budget; null until it has loaded. */
+  protected readonly shadowLoaded = signal(false);
+  private readonly shadowType = signal<Type<unknown> | null>(null);
+  private readonly shadowHost = viewChild('shadowHost', { read: ViewContainerRef });
 
   constructor() {
     const alerts = inject(AlertsService);
@@ -81,6 +89,15 @@ export class ShellComponent {
     effect(() => {
       if (this.active() === 'Alerts') {
         alerts.markSeen();
+      }
+    });
+    void import('../shadow/shadow-panel.component').then((m) => this.shadowType.set(m.ShadowPanelComponent));
+    effect(() => {
+      const type = this.shadowType();
+      const host = this.shadowHost();
+      if (type && host && !untracked(this.shadowLoaded)) {
+        host.createComponent(type);
+        this.shadowLoaded.set(true);
       }
     });
     const live = inject(LiveService);

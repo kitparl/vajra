@@ -46,6 +46,7 @@ High-level design, service responsibilities, important flows, strategies, concep
 | 0033 | Risk screen and the terminal kill-switch: typed KILL, truthful results, kill always reachable (Phase 5 slice 4) | decision |
 | 0034 | Alerts, alert centre and Telegram: alert.raised, outboxes, risk watcher, grouping (Phase 5 slice 5) | decision |
 | 0035 | Regime filter: meta-labeling, purged walk-forward and the model registry (Phase 6 slice 1) | decision |
+| 0036 | Shadow mode for the regime filter: export bundle, virtual book, Shadow panel (Phase 6 slice 2) | decision |
 
 ## Hinglish topic notes (beginner friendly)
 Numbered files above are the formal design record. The **topic folders** below explain the same ideas in simple Hinglish so that everyone can understand easily. Read them in this order if you are new.

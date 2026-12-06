@@ -1,21 +1,32 @@
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy.exc import IntegrityError
 from vajra_common.core_client import CoreClient, CoreUnavailable
-from vajra_strategies import SmaCross
+from vajra_strategies import Candle, SmaCross
+from vajra_strategies.features import history_needed
 
+from signal_service.alerts import SHADOW_ERROR, WARN
 from signal_service.outbox import MAX_SIGNAL_AGE, Publisher, publish_if_fresh, republish_pending
 from signal_service.settings import StrategySettings
+from signal_service.shadow_book import ShadowBook
 from signal_service.signal_log import SignalLog, SignalRow
 
 CANDLE_LENGTH = timedelta(minutes=1)
 EXTRA_CANDLES = 5 + 3  # decision span slack plus the dropped snapshot and sync lag
 CANDLE_INDEX = "signal_log_candle_uidx"
+MAX_SHADOW_HISTORY = timedelta(hours=24)  # restart recovery window for an open shadow decision
+SHADOW_ALERT_INTERVAL = timedelta(minutes=10)
 log = logging.getLogger(__name__)
+
+
+def _closed(candles: Sequence[Candle], now: datetime) -> list[Candle]:
+    """Final candles only: core re-fetches only the newest stored candle, so it may be a snapshot even after its
+    minute closed; it is never decided on."""
+    return [c for c in candles[:-1] if c.open_time + CANDLE_LENGTH <= now]
 
 
 class SmaCrossRunner:
@@ -30,6 +41,7 @@ class SmaCrossRunner:
         settings: StrategySettings,
         trading_mode: str,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        book: ShadowBook | None = None,
     ) -> None:
         self._log = signal_log
         self._publisher = publisher
@@ -38,6 +50,8 @@ class SmaCrossRunner:
         self._settings = settings
         self._venue = trading_mode
         self._clock = clock
+        self._book = book
+        self._last_shadow_alert: datetime | None = None
 
     async def tick(self) -> None:
         now = self._clock()
@@ -50,14 +64,19 @@ class SmaCrossRunner:
         except CoreUnavailable as error:
             log.warning("core-service unavailable, skipping tick: %s", error)
             return
-        # core re-fetches only the newest stored candle, so it may be a snapshot even after its minute closed
-        closed = [c for c in candles[:-1] if c.open_time + CANDLE_LENGTH <= now]
+        closed = _closed(candles, now)
         if not closed:
             return
         last = closed[-1]
         if last.open_time < now - MAX_SIGNAL_AGE:
             log.warning("stale candles, newest final candle opened at %s", last.open_time)
             return
+        await self._signal_step(closed, position, now)
+        await self._shadow_step(now, last.open_time)
+
+    async def _signal_step(self, closed: Sequence[Candle], position: int, now: datetime) -> None:
+        symbol = self._settings.sma_symbol
+        last = closed[-1]
         side = self._strategy.decide(closed, position)
         if side is None or self._log.has_signal_for_candle(self._strategy.name, symbol, last.open_time):
             return
@@ -79,6 +98,47 @@ class SmaCrossRunner:
             log.info("signal for candle %s already exists, not publishing again", last.open_time)
             return
         await publish_if_fresh(self._log, self._publisher, row, self._clock)
+
+    def _shadow_start(self, now: datetime) -> datetime:
+        """Feature history, and after a restart the candles since the open decision (max 24 h)."""
+        assert self._book is not None
+        start = now - (history_needed(self._strategy.slow) + EXTRA_CANDLES) * CANDLE_LENGTH
+        resume = self._book.history_start()
+        if resume is None:
+            return start
+        return max(min(start, resume - EXTRA_CANDLES * CANDLE_LENGTH), now - MAX_SHADOW_HISTORY)
+
+    async def _shadow_step(self, now: datetime, decided_on: datetime) -> None:
+        """Runs after the signal step with its own candle call, so shadow never changes or blocks the real fetch.
+
+        Candles newer than the one the signal step decided on are dropped: core may have synced one more in between,
+        and shadow must decide on the same candle as the real runner or that cross is never recorded.
+        """
+        if self._book is None:
+            return
+        try:
+            start = self._shadow_start(now)
+            candles = await asyncio.to_thread(self._core.candles, self._settings.sma_symbol, start, now)
+            closed = [c for c in _closed(candles, now) if c.open_time <= decided_on]
+            if closed:
+                self._book.step(closed, self._buy_signal_id)
+        except Exception as error:
+            self._shadow_failed(now, error)
+
+    def _buy_signal_id(self, candle_time: datetime) -> UUID | None:
+        return self._log.signal_id_for_candle(self._strategy.name, self._settings.sma_symbol, "BUY", candle_time)
+
+    def _shadow_failed(self, now: datetime, error: Exception) -> None:
+        """Log every failure; raise SHADOW_ERROR at most once per SHADOW_ALERT_INTERVAL."""
+        log.error("shadow step failed, trading continues: %s", error, exc_info=error)
+        if self._last_shadow_alert is not None and now - self._last_shadow_alert < SHADOW_ALERT_INTERVAL:
+            return
+        try:
+            self._log.alerts.insert(now, SHADOW_ERROR, WARN, f"shadow step failed: {error}"[:500])
+        except Exception:
+            log.exception("could not store SHADOW_ERROR alert")
+            return
+        self._last_shadow_alert = now
 
     async def run(self) -> None:
         """First tick one interval after start, so restarts do not burst. Stops on cancel."""

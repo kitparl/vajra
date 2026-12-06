@@ -5,12 +5,15 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from signal_service.alerts import SHADOW_ERROR
 from signal_service.main import create_app
 from signal_service.settings import HeartbeatSettings, StrategySettings
+from signal_service.shadow_book import ShadowBook
 from signal_service.signal_log import SignalLog, SignalRow
 from signal_service.sma_cross_runner import SmaCrossRunner
 from sqlalchemy import Engine, text
@@ -20,11 +23,13 @@ from vajra_common.db import create_engine_from
 from vajra_common.migrations import run_migrations
 from vajra_common.settings import DatabaseSettings
 from vajra_strategies import Candle, SmaCross
+from vajra_strategies.features import history_needed
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 1, 1, 12, 5, 30, tzinfo=UTC)
 CROSS_UP = [5, 5, 5, 4, 7]
 NO_CROSS = [5, 5, 5, 4, 4]
+LONG_CROSS_UP = [100] * 250 + [99, 104]  # enough history for the shadow features
 
 
 def _candles(closes: list[int], first_open: datetime) -> list[Candle]:
@@ -45,17 +50,20 @@ def _live(minute: int, closes: list[int]) -> list[Candle]:
 
 
 class FakeCore:
-    def __init__(self, candles: list[Candle], position: int = 0, down: bool = False) -> None:
+    def __init__(
+        self, candles: list[Candle], position: int = 0, down: bool = False, wide_down: timedelta | None = None
+    ) -> None:
         self.candle_rows = candles
         self.position = position
         self.down = down
+        self.wide_down = wide_down  # fail any candle call whose window is longer than this
         self.venues: list[str] = []
         self.ranges: list[tuple[datetime, datetime]] = []
 
     def candles(self, symbol: str, start: datetime, end: datetime) -> list[Candle]:
-        if self.down:
-            raise CoreUnavailable("down")
         self.ranges.append((start, end))
+        if self.down or (self.wide_down is not None and end - start > self.wide_down):
+            raise CoreUnavailable("down")
         return self.candle_rows
 
     def position_size(self, venue: str, symbol: str) -> int:
@@ -80,12 +88,19 @@ def engine(settings: DatabaseSettings) -> Iterator[Engine]:
     eng = create_engine_from(settings)
     with eng.begin() as conn:
         conn.execute(text("delete from signal.signal_log"))
+        conn.execute(text("delete from signal.shadow_decision"))
+        conn.execute(text("delete from signal.alert_outbox"))
     yield eng
     eng.dispose()
 
 
 def _runner(
-    engine: Engine, core: FakeCore, publisher: FakePublisher | None = None, mode: str = "PAPER"
+    engine: Engine,
+    core: FakeCore,
+    publisher: FakePublisher | None = None,
+    mode: str = "PAPER",
+    book: ShadowBook | None = None,
+    clock: Any = lambda: NOW,
 ) -> SmaCrossRunner:
     return SmaCrossRunner(
         SignalLog(engine),
@@ -94,8 +109,24 @@ def _runner(
         SmaCross(fast=2, slow=3),
         StrategySettings(core_base_url="http://core:8081", sma_fast=2, sma_slow=3),
         mode,
-        clock=lambda: NOW,
+        clock=clock,
+        book=book,
     )
+
+
+def _book(engine: Engine, model: Any, clock: Any = lambda: NOW) -> ShadowBook:
+    return ShadowBook(engine, model, SmaCross(fast=2, slow=3), "BTCUSD", clock)
+
+
+def _shadow_rows(engine: Engine) -> list[tuple[str, uuid.UUID | None, datetime]]:
+    sql = text("select status, signal_id, decision_time from signal.shadow_decision order by decision_time")
+    with engine.connect() as conn:
+        return [tuple(r) for r in conn.execute(sql)]  # type: ignore[misc]
+
+
+def _alert_codes(engine: Engine) -> list[str]:
+    with engine.connect() as conn:
+        return [r[0] for r in conn.execute(text("select code from signal.alert_outbox order by id"))]
 
 
 def _rows(engine: Engine) -> list[tuple[str, str, str, datetime, bool]]:
@@ -278,3 +309,177 @@ def test_other_integrity_errors_are_not_swallowed(engine: Engine, monkeypatch: p
 
     with pytest.raises(IntegrityError):
         asyncio.run(_runner(engine, FakeCore(_live(4, CROSS_UP))).tick())
+
+
+def test_shadow_fetches_feature_history(engine: Engine, fake_model: Any) -> None:
+    core = FakeCore(_live(4, CROSS_UP))
+
+    asyncio.run(_runner(engine, core, book=_book(engine, fake_model())).tick())
+
+    # the real signal step keeps its plain window; shadow makes its own call afterwards
+    assert core.ranges == [(NOW - timedelta(minutes=11), NOW), (NOW - timedelta(minutes=history_needed(3) + 8), NOW)]
+
+
+def _insert_open_decision(engine: Engine, entry_time: datetime) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "insert into signal.shadow_decision (id, model_name, model_version, symbol, decision_time, "
+                "created_at, status, entry_time, entry_price) values "
+                "(:id, 'tiny', 1, 'BTCUSD', :t, :t, 'open', :e, 100)"
+            ),
+            {"id": uuid.uuid4(), "t": entry_time - timedelta(minutes=1), "e": entry_time},
+        )
+
+
+def test_shadow_extends_window_for_open_decision_capped_at_one_day(engine: Engine, fake_model: Any) -> None:
+    entry = NOW - timedelta(hours=10)
+    _insert_open_decision(engine, entry)
+    core = FakeCore(_live(4, CROSS_UP))
+    asyncio.run(_runner(engine, core, book=_book(engine, fake_model())).tick())
+    assert [r[0] for r in core.ranges] == [NOW - timedelta(minutes=11), entry - timedelta(minutes=3 + 8)]
+
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "update signal.shadow_decision set entry_time = :e, status = 'open', reason = null "
+                "where reason = 'history_gap'"
+            ),
+            {"e": NOW - timedelta(days=3)},
+        )
+    core = FakeCore(_live(4, CROSS_UP))
+    asyncio.run(_runner(engine, core, book=_book(engine, fake_model())).tick())
+    assert [r[0] for r in core.ranges] == [NOW - timedelta(minutes=11), NOW - timedelta(hours=24)]
+
+
+def test_shadow_fetch_failure_never_blocks_signal(engine: Engine, fake_model: Any) -> None:
+    _insert_open_decision(engine, NOW - timedelta(hours=10))  # restart with an open decision: wide shadow window
+    times = [NOW]
+    clock = lambda: times[0]  # noqa: E731
+    publisher = FakePublisher()
+    runner = _runner(engine, FakeCore([]), publisher, book=_book(engine, fake_model(), clock), clock=clock)
+
+    for minutes_later in (0, 3, 6):
+        times[0] = NOW + timedelta(minutes=minutes_later)
+        core = FakeCore(_live(4 + minutes_later, CROSS_UP), wide_down=timedelta(minutes=11))
+        runner._core = core  # type: ignore[assignment]
+        asyncio.run(runner.tick())
+        assert core.ranges[0] == (times[0] - timedelta(minutes=11), times[0])
+        assert len(core.ranges) == 2  # the failing shadow call came after the real one
+
+    assert len(publisher.published) == 3
+    assert _alert_codes(engine) == [SHADOW_ERROR]
+
+
+def test_entry_independent_of_core_position(engine: Engine, fake_model: Any) -> None:
+    core = FakeCore(_live(4, LONG_CROSS_UP), position=1)
+
+    asyncio.run(_runner(engine, core, book=_book(engine, fake_model())).tick())
+
+    assert _rows(engine) == []
+    assert _shadow_rows(engine) == [("open", None, _at(4, LONG_CROSS_UP)[-1].open_time)]
+
+
+def test_signal_id_linked_when_real_buy_same_candle(engine: Engine, fake_model: Any) -> None:
+    core = FakeCore(_live(4, LONG_CROSS_UP))
+
+    asyncio.run(_runner(engine, core, book=_book(engine, fake_model())).tick())
+
+    with engine.connect() as conn:
+        signal_id = conn.execute(text("select signal_id from signal.signal_log")).scalar()
+    assert signal_id is not None
+    assert _shadow_rows(engine) == [("open", signal_id, _at(4, LONG_CROSS_UP)[-1].open_time)]
+
+
+def test_shadow_exception_never_reaches_runner(engine: Engine, fake_model: Any) -> None:
+    times = [NOW]
+    clock = lambda: times[0]  # noqa: E731
+    publisher = FakePublisher()
+    runner = _runner(engine, FakeCore([]), publisher, book=_book(engine, fake_model(fail=True), clock), clock=clock)
+
+    for minutes_later, codes in ((0, 1), (5, 1), (11, 2)):
+        times[0] = NOW + timedelta(minutes=minutes_later)
+        runner._core = FakeCore(_live(4 + minutes_later, LONG_CROSS_UP))  # type: ignore[assignment]
+        asyncio.run(runner.tick())
+        assert _alert_codes(engine) == [SHADOW_ERROR] * codes
+
+    assert len(publisher.published) == 3
+    assert [r[0] for r in _shadow_rows(engine)] == ["error"] * 3
+
+
+def test_shadow_window_failure_never_reaches_runner(
+    engine: Engine, fake_model: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _broken(_: ShadowBook) -> None:
+        raise RuntimeError("db hiccup")
+
+    monkeypatch.setattr(ShadowBook, "history_start", _broken)
+    publisher = FakePublisher()
+
+    asyncio.run(_runner(engine, FakeCore(_live(4, CROSS_UP)), publisher, book=_book(engine, fake_model())).tick())
+
+    assert len(publisher.published) == 1
+    assert _alert_codes(engine) == [SHADOW_ERROR]
+
+
+def _walk_candles() -> list[Candle]:
+    closes = [100] * 250
+    step = 0
+    for i in range(120):
+        step = (step + (7 if i % 3 else -11)) % 13
+        closes.append(95 + step)
+    return _candles(closes, datetime(2026, 1, 1, 6, 0, tzinfo=UTC))
+
+
+def _replay(engine: Engine, candles: list[Candle], book: ShadowBook | None, times: list[datetime]) -> list[tuple]:
+    core = FakeCore([])
+    runner = _runner(engine, core, book=book, clock=lambda: times[0])
+    for newest in range(240, len(candles) - 1):
+        times[0] = candles[newest + 1].open_time + timedelta(seconds=30)
+        core.candle_rows = candles[: newest + 2]  # the last one is the dropped snapshot
+        calls_before = len(core.ranges)
+        asyncio.run(runner.tick())
+        assert core.ranges[calls_before] == (times[0] - timedelta(minutes=11), times[0])  # plain real window
+        sides = _rows(engine)
+        core.position = 1 if sides and sides[-1][2] == "BUY" else 0
+    return [(r[2], r[3]) for r in _rows(engine)]
+
+
+def test_runner_signals_identical_with_and_without_shadow(engine: Engine, fake_model: Any) -> None:
+    candles = _walk_candles()
+    times = [NOW]
+
+    without = _replay(engine, candles, None, times)
+    with engine.begin() as conn:
+        conn.execute(text("delete from signal.signal_log"))
+    shadowed = _replay(engine, candles, _book(engine, fake_model(), lambda: times[0]), times)
+
+    assert len(without) > 4
+    assert shadowed == without
+    assert {r[0] for r in _shadow_rows(engine)} >= {"closed"}
+
+
+class _SteppingCore(FakeCore):
+    """Each candle call returns the next stored-candle list: core's sync can add a candle between two calls."""
+
+    def __init__(self, *responses: list[Candle]) -> None:
+        super().__init__(list(responses[0]))
+        self._responses = list(responses)
+
+    def candles(self, symbol: str, start: datetime, end: datetime) -> list[Candle]:
+        self.ranges.append((start, end))
+        return self._responses[min(len(self.ranges), len(self._responses)) - 1]
+
+
+def test_shadow_decides_on_the_signal_steps_candle_even_if_core_synced_one_more(
+    engine: Engine, fake_model: Any
+) -> None:
+    later = NOW + timedelta(minutes=1)  # the next candle has closed by the time shadow fetches
+    core = _SteppingCore(_live(4, LONG_CROSS_UP), _live(5, [*LONG_CROSS_UP, 105]))
+
+    asyncio.run(_runner(engine, core, book=_book(engine, fake_model()), clock=lambda: later).tick())
+
+    cross = _at(4, LONG_CROSS_UP)[-1].open_time
+    with engine.connect() as conn:
+        signal_id = conn.execute(text("select signal_id from signal.signal_log")).scalar()
+    assert _shadow_rows(engine) == [("open", signal_id, cross)]

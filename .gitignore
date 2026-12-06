@@ -52,3 +52,6 @@ ui/.angular/
 
 # --- Research service model artifacts (joblib, laptop only) ---
 research-artifacts/
+
+# --- Shadow model bundles copied for signal-service (laptop and VPS) ---
+models/

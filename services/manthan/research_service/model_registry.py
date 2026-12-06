@@ -22,6 +22,7 @@ from sqlalchemy.engine import Connection, Row
 
 MODEL_NAME = "sma_regime_filter"
 STATUS_CANDIDATE = "candidate"
+STATUS_SHADOW = "shadow"
 _GIT_TIMEOUT_SECONDS = 2
 # first key of the two-key advisory lock: keeps research locks apart from other services' keys
 LOCK_NAMESPACE = 0x52455345
@@ -160,6 +161,10 @@ class ModelRegistry:
     def __init__(self, engine: Engine, artifacts_dir: Path) -> None:
         self._engine = engine
         self._artifacts_dir = artifacts_dir.resolve()
+
+    @property
+    def artifacts_dir(self) -> Path:
+        return self._artifacts_dir
 
     def record(
         self,
@@ -301,6 +306,17 @@ class ModelRegistry:
                 {"id": experiment_id},
             ).one_or_none()
         return None if row is None else _model(row)
+
+    def set_status(self, model_id: uuid.UUID, status: str) -> ModelVersion:
+        """Set the registry status (the schema's CHECK rejects unknown values). Raises LookupError if unknown."""
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                text(f"update research.model_version set status = :status where id = :id returning {_MODEL_COLUMNS}"),
+                {"id": model_id, "status": status},
+            ).one_or_none()
+        if row is None:
+            raise LookupError(f"model not found: {model_id}")
+        return _model(row)
 
     def list_models(self) -> list[ModelVersion]:
         with self._engine.connect() as conn:

@@ -37,6 +37,8 @@ describe('ShellComponent', () => {
             riskStatus: async () => ({ halted: false, events: [] }),
             riskLimits: async () => [],
             riskRejections: async () => [],
+            shadowSummary: async () => ({ enabled: false }),
+            shadowDecisions: async () => [],
             alerts: async () => [{ id: 7, occurredAt: '2026-12-05T10:00:00Z', severity: 'CRITICAL', source: 'risk', code: 'X', message: 'm' }],
             pnl: async () => ({ realizedPnl: null, feesPaid: null, unrealizedPnl: null, netPnl: null }),
           },
@@ -57,7 +59,7 @@ describe('ShellComponent', () => {
     return { fixture, el: fixture.nativeElement as HTMLElement };
   }
 
-  it('rendersSevenPanels', () => {
+  it('rendersEightPanels', () => {
     const { el } = setup();
     expect(Array.from(el.querySelectorAll('section h2')).map((h) => h.textContent)).toEqual([
       'Watchlist',
@@ -67,7 +69,19 @@ describe('ShellComponent', () => {
       'Positions',
       'Risk',
       'Alerts',
+      'Shadow',
     ]);
+  });
+
+  it('lazyLoadsShadowPanelIntoItsSection', async () => {
+    const { fixture, el } = setup();
+    await new Promise((r) => setTimeout(r, 50));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(el.querySelector('section.shadow app-shadow-panel')).not.toBeNull();
+    expect(el.querySelector('section.shadow')!.textContent).toContain('Shadow off');
+    expect(el.querySelector('section.shadow')!.textContent).not.toContain('Loading shadow');
   });
 
   it('tabSelectionMarksActivePanel', () => {

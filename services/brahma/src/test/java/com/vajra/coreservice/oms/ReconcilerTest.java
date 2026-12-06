@@ -3,12 +3,15 @@ package com.vajra.coreservice.oms;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.vajra.coreservice.alert.AlertCode;
+import com.vajra.coreservice.alert.AlertPublisher;
 import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.connector.VenueResult;
 import com.vajra.coreservice.connector.delta.DeltaFill;
@@ -21,6 +24,7 @@ import com.vajra.coreservice.position.Position;
 import com.vajra.coreservice.position.PositionRepository;
 import com.vajra.coreservice.testsupport.MutableClock;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -43,12 +47,13 @@ class ReconcilerTest {
     private final OrderService orderService = mock(OrderService.class);
     private final DeltaTradingVenue venue = mock(DeltaTradingVenue.class);
     private final DeltaPrivateClient client = mock(DeltaPrivateClient.class);
+    private final AlertPublisher alerts = mock(AlertPublisher.class);
     private final MutableClock clock = new MutableClock(NOW);
     private final Instrument btc = new Instrument(Venue.DELTA_TESTNET, "BTCUSD", 27, "perpetual_futures",
             new BigDecimal("0.001"), new BigDecimal("0.5"), BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, true, NOW);
 
     private Reconciler reconciler() {
-        return new Reconciler(orders, fills, positions, instruments, orderService, Optional.of(venue), client, clock);
+        return new Reconciler(orders, fills, positions, instruments, orderService, Optional.of(venue), client, alerts, clock);
     }
 
     @Test
@@ -159,7 +164,7 @@ class ReconcilerTest {
         Order paperUnknown = order(OrderState.UNKNOWN, Venue.PAPER, NOW.minusSeconds(100));
         when(orders.findAllByState(OrderState.UNKNOWN)).thenReturn(List.of(paperUnknown));
 
-        new Reconciler(orders, fills, positions, instruments, orderService, Optional.empty(), client, clock).run();
+        new Reconciler(orders, fills, positions, instruments, orderService, Optional.empty(), client, alerts, clock).run();
 
         verifyNoInteractions(client);
         verify(orderService, never()).rejectUnknown(any(), anyString());
@@ -171,6 +176,24 @@ class ReconcilerTest {
 
     private static DeltaFill deltaFill(String id, long orderId) {
         return new DeltaFill(id, orderId, 1, BigDecimal.TEN, BigDecimal.ZERO, "taker", NOW);
+    }
+
+    @Test
+    void reconcileMismatchRaisesWarn() {
+        Order paperUnknown = order(OrderState.UNKNOWN, Venue.PAPER, NOW.minusSeconds(5));
+        when(orders.findAllByState(OrderState.UNKNOWN)).thenReturn(List.of(paperUnknown));
+
+        reconciler().run();
+
+        verify(alerts).raiseThrottled(eq(AlertCode.RECONCILE_MISMATCH), eq("RECONCILE_MISMATCH"),
+                eq("Reconcile found 1 mismatch(es); see core-service logs"), eq(Duration.ofMinutes(10)));
+    }
+
+    @Test
+    void cleanReconcileRaisesNoAlert() {
+        reconciler().run();
+
+        verifyNoInteractions(alerts);
     }
 
     private static Order order(OrderState state, Venue venue, Instant updatedAt) {

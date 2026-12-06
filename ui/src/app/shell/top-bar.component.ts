@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
+import { AlertsService } from '../alerts/alerts.service';
 import { AuthService } from '../core/auth.service';
 import { ThemeService } from '../core/theme.service';
 import { TradingModeService } from '../core/trading-mode.service';
@@ -10,6 +11,7 @@ import { LiveService } from '../data/live.service';
 import { createThrottle } from '../data/throttle';
 import { KillDialogComponent } from '../risk/kill-dialog.component';
 
+const DESKTOP_QUERY = '(min-width: 1024px)';
 const POLL_MS = 15_000;
 const PNL_MIN_INTERVAL_MS = 2000;
 
@@ -34,6 +36,11 @@ const PNL_MIN_INTERVAL_MS = 2000;
         <button type="button" class="resume" [disabled]="dialogMode() !== null" (click)="dialogMode.set('resume')">Resume</button>
       }
       <button type="button" class="kill" [disabled]="dialogMode() !== null" (click)="dialogMode.set('kill')">Kill switch</button>
+      @if (alerts.unseen() > 0) {
+        <button type="button" class="bell" [attr.aria-label]="alerts.unseen() + (alerts.unseen() === 1 ? ' unseen alert' : ' unseen alerts')" (click)="showAlerts()">
+          Alerts <span class="count">{{ alerts.unseen() }}</span>
+        </button>
+      }
       <button type="button" class="theme" (click)="theme.toggle()"
               [attr.aria-label]="'Switch to ' + (theme.theme() === 'dark' ? 'light' : 'dark') + ' theme'">
         {{ theme.theme() === 'dark' ? 'Light' : 'Dark' }}
@@ -66,6 +73,8 @@ const PNL_MIN_INTERVAL_MS = 2000;
     button { padding: var(--space-1) var(--space-3); background: var(--surface-2); border: 1px solid var(--border);
       border-radius: var(--radius); cursor: pointer; }
     button.kill { background: var(--danger); color: var(--danger-contrast); border-color: var(--danger); font-weight: 700; }
+    button.bell .count { margin-left: var(--space-1); padding: 0 var(--space-1); border-radius: var(--radius);
+      background: var(--danger); color: var(--danger-contrast); font-weight: 700; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
     .err { color: var(--danger); }
   `,
@@ -75,9 +84,11 @@ export class TopBarComponent {
   protected readonly live = inject(LiveService);
   private readonly api = inject(ApiService);
   protected readonly theme = inject(ThemeService);
+  protected readonly alerts = inject(AlertsService);
   private readonly router = inject(Router);
   private readonly tradingMode = inject(TradingModeService);
 
+  readonly openAlerts = output<void>();
   protected readonly logoutError = signal(false);
   /** Open kill/resume dialog; the button is disabled while it is open, so a request is never started twice. */
   protected readonly dialogMode = signal<'kill' | 'resume' | null>(null);
@@ -99,6 +110,15 @@ export class TopBarComponent {
         this.requestPnl();
       }
     });
+  }
+
+  /** Phone: ask the shell to show the tab (it marks seen once shown). Desktop: the panel is always there, so scroll to it and mark seen. */
+  protected showAlerts(): void {
+    this.openAlerts.emit();
+    if (window.matchMedia?.(DESKTOP_QUERY)?.matches) {
+      document.querySelector('section[aria-label="Alerts"]')?.scrollIntoView?.({ block: 'nearest' });
+      this.alerts.markSeen();
+    }
   }
 
   private async fetchPnl(): Promise<void> {

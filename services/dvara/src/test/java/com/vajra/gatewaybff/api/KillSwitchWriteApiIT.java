@@ -61,6 +61,7 @@ class KillSwitchWriteApiIT {
         registry.add("vajra.upstream.risk-base-url", () -> "http://localhost:" + RISK.getAddress().getPort());
         registry.add("vajra.upstream.risk-api-token", () -> TOKEN);
         registry.add("vajra.upstream.timeout", () -> "PT1S");
+        registry.add("vajra.alert.watch-interval", () -> "PT1H"); // keep the alert watcher out of the call counts
         registry.add("vajra.upstream.write-timeout", () -> "PT2S");
         registry.add("vajra.upstream.risk-write-timeout", () -> "PT4S");
     }

@@ -7,6 +7,8 @@ import com.google.protobuf.Any;
 import com.google.protobuf.Timestamp;
 import com.sun.net.httpserver.HttpServer;
 import com.vajra.contracts.common.v1.EventEnvelope;
+import com.vajra.contracts.events.v1.AlertRaised;
+import com.vajra.contracts.events.v1.AlertSeverity;
 import com.vajra.contracts.events.v1.OrderUpdated;
 import com.vajra.gatewaybff.TestDatabase;
 import java.io.IOException;
@@ -39,7 +41,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.socket.CloseStatus;
@@ -97,7 +101,8 @@ class LiveSocketIT {
             admin.createTopics(List.of(
                             new NewTopic("order.updated", 1, (short) 1),
                             new NewTopic("fill.created", 1, (short) 1),
-                            new NewTopic("position.updated", 1, (short) 1)))
+                            new NewTopic("position.updated", 1, (short) 1),
+                            new NewTopic("alert.raised", 1, (short) 1)))
                     .all().get();
         }
         producer = new KafkaProducer<>(Map.<String, Object>of(
@@ -187,6 +192,46 @@ class LiveSocketIT {
                 .contains("\"orderId\":\"o-1\"", "\"limitPrice\":\"100000.10\"", "\"avgFillPrice\":\"100000.15\"",
                         "\"fees\":\"0.0123\"", "\"size\":3", "\"state\":\"FILLED\"");
         socket.close();
+    }
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    @Test
+    void kafkaAlertStoredAndBroadcast() throws Exception {
+        jdbc.update("delete from alert");
+        Inbox inbox = new Inbox();
+        WebSocketSession socket = connect(login(), UI_ORIGIN, inbox);
+        until(3, () -> !inbox.messages.isEmpty());
+        AlertRaised alert = AlertRaised.newBuilder()
+                .setSeverity(AlertSeverity.ALERT_SEVERITY_CRITICAL).setSource("core").setCode("RECONCILE_MISMATCH")
+                .setMessage("order o-1 differs").setOccurredAt(Timestamp.newBuilder().setSeconds(1_700_000_000L))
+                .build();
+
+        until(20, () -> {
+            produceAlert(alert);
+            return inbox.messages.stream().anyMatch(m -> m.contains("\"type\":\"alert\""));
+        });
+
+        String message = inbox.messages.stream().filter(m -> m.contains("\"type\":\"alert\"")).findFirst().orElseThrow();
+        assertThat(message).contains("\"severity\":\"CRITICAL\"", "\"source\":\"core\"",
+                "\"code\":\"RECONCILE_MISMATCH\"", "\"message\":\"order o-1 differs\"",
+                "\"occurredAt\":\"2023-11-14T22:13:20Z\"", "\"id\":");
+        assertThat(jdbc.queryForObject("select severity from alert where code = 'RECONCILE_MISMATCH' limit 1",
+                String.class)).isEqualTo("CRITICAL");
+        socket.close();
+    }
+
+    private static void produceAlert(AlertRaised payload) {
+        produceAlert(payload, UUID.randomUUID().toString());
+    }
+
+    private static void produceAlert(AlertRaised payload, String eventId) {
+        EventEnvelope envelope = EventEnvelope.newBuilder()
+                .setEventId(eventId).setEventType("alert.raised").setProducer("core-service")
+                .setPayload(Any.pack(payload)).build();
+        producer.send(new ProducerRecord<>("alert.raised", payload.getCode(), envelope.toByteArray()));
+        producer.flush();
     }
 
     @Test

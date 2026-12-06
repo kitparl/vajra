@@ -4,6 +4,8 @@ from uuid import UUID
 
 from sqlalchemy import Engine, text
 
+from signal_service.alerts import SIGNAL_EXPIRED, WARN, AlertOutbox, insert_alert
+
 
 @dataclass(frozen=True)
 class SignalRow:
@@ -22,6 +24,7 @@ class SignalLog:
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+        self.alerts = AlertOutbox(engine)
 
     def last_side(self, strategy: str) -> str | None:
         sql = text("select side from signal.signal_log where strategy = :s order by generated_at desc limit 1")
@@ -53,10 +56,12 @@ class SignalLog:
         with self._engine.connect() as conn:
             return bool(conn.execute(sql, {"s": strategy, "sym": symbol, "t": candle_time}).scalar())
 
-    def mark_expired(self, signal_id: UUID, at: datetime) -> None:
+    def mark_expired(self, signal_id: UUID, at: datetime, alert_message: str) -> None:
+        """Expire the row and queue its SIGNAL_EXPIRED alert in one transaction."""
         sql = text("update signal.signal_log set expired_at = :at where signal_id = :id")
         with self._engine.begin() as conn:
             conn.execute(sql, {"at": at, "id": signal_id})
+            insert_alert(conn, at, SIGNAL_EXPIRED, WARN, alert_message)
 
     def mark_published(self, signal_id: UUID, at: datetime) -> None:
         sql = text("update signal.signal_log set published_at = :at where signal_id = :id")

@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.vajra.coreservice.alert.AlertPublisher;
 import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.connector.VenueResult;
 import com.vajra.coreservice.connector.delta.DeltaFill;
@@ -113,6 +114,9 @@ class ReconcilerIT {
 
     @Autowired
     TradingStateRepository tradingState;
+
+    @Autowired
+    AlertPublisher alerts;
 
     @Autowired
     Clock clock;
@@ -337,7 +341,7 @@ class ReconcilerIT {
 
     @Test
     void paperModeSkipsVenueSteps(CapturedOutput output) {
-        Reconciler paperOnly = new Reconciler(orders, fills, positions, instruments, orderService, Optional.empty(), client, clock);
+        Reconciler paperOnly = new Reconciler(orders, fills, positions, instruments, orderService, Optional.empty(), client, alerts, clock);
         Order stuckSent = insert("p-sent", Venue.PAPER, OrderState.SENT, null, ago(Duration.ofSeconds(40)));
         Order unknown = insert("p-unknown", Venue.PAPER, OrderState.UNKNOWN, null, ago(Duration.ofSeconds(90)));
 

@@ -70,6 +70,9 @@ class FakePublisher:
     async def publish(self, row: SignalRow) -> None:
         self.published.append(row.signal_id)
 
+    async def publish_alert(self, alert: object) -> None:
+        pass
+
 
 @pytest.fixture
 def engine(settings: DatabaseSettings) -> Iterator[Engine]:

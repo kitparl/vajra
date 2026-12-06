@@ -10,6 +10,7 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import com.vajra.coreservice.alert.AlertPublisher;
 import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.connector.VenueResult;
 import com.vajra.coreservice.instrument.Instrument;
@@ -60,7 +61,7 @@ class DeltaTradingVenueTest {
         clock = new MutableClock(NOW);
         guard = new DeltaRateLimitGuard(clock);
         sleeps = new AtomicInteger();
-        DeltaPrivateClient client = new DeltaPrivateClient(builder, guard, new DeltaCredentials("fake-key", "fake-secret"), clock);
+        DeltaPrivateClient client = new DeltaPrivateClient(builder, guard, new DeltaCredentials("fake-key", "fake-secret"), clock, mock(AlertPublisher.class));
         InstrumentRepository instruments = mock(InstrumentRepository.class);
         when(instruments.find(any(), any())).thenReturn(Optional.of(instrument()));
         venue = new DeltaTradingVenue(client, instruments, guard, clock, millis -> {

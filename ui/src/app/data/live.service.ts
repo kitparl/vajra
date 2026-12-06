@@ -8,7 +8,7 @@ const BACKOFF_MS = [1000, 2000, 5000, 10_000] as const;
 const SESSION_ENDED = 4401;
 /** No message of any type for this long on a live socket means it is half-open (the gateway sends at least every 1 s). */
 const SILENCE_MS = 10_000;
-const TYPES: ReadonlySet<string> = new Set(['hello', 'quote', 'order', 'fill', 'position', 'risk', 'upstream']);
+const TYPES: ReadonlySet<string> = new Set(['hello', 'quote', 'order', 'fill', 'position', 'risk', 'alert', 'upstream']);
 
 export type LiveStatus = 'connecting' | 'live' | 'reconnecting';
 

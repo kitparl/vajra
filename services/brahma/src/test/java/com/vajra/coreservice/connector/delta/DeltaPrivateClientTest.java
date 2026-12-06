@@ -2,12 +2,21 @@ package com.vajra.coreservice.connector.delta;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import com.vajra.coreservice.alert.AlertCode;
+import com.vajra.coreservice.alert.AlertPublisher;
 import com.vajra.coreservice.testsupport.MutableClock;
 import java.io.IOException;
 import java.io.InputStream;
@@ -21,6 +30,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpHeaders;
@@ -43,6 +53,7 @@ class DeltaPrivateClientTest {
     private MutableClock clock;
     private DeltaRateLimitGuard guard;
     private DeltaPrivateClient client;
+    private final AlertPublisher alerts = mock(AlertPublisher.class);
 
     @BeforeEach
     void setUp() {
@@ -50,7 +61,7 @@ class DeltaPrivateClientTest {
         server = MockRestServiceServer.bindTo(builder).build();
         clock = new MutableClock(Instant.parse("2023-11-14T22:13:20Z"));
         guard = new DeltaRateLimitGuard(clock);
-        client = new DeltaPrivateClient(builder, guard, new DeltaCredentials(FAKE_KEY, FAKE_SECRET), clock);
+        client = new DeltaPrivateClient(builder, guard, new DeltaCredentials(FAKE_KEY, FAKE_SECRET), clock, alerts);
     }
 
     private static DeltaPrivateClient.PlaceOrderBody marketBuy() {
@@ -240,6 +251,49 @@ class DeltaPrivateClientTest {
     }
 
     @Test
+    void venueAuthFailureRaisesCritical() {
+        server.expect(requestTo(BASE + "/v2/orders"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"error\":{\"code\":\"invalid_api_key\"}}"));
+
+        assertThatThrownBy(() -> client.placeOrder(marketBuy())).isInstanceOf(DeltaApiException.class);
+
+        verify(alerts).raiseThrottled(eq(AlertCode.VENUE_AUTH_FAILED), eq("DELTA_TESTNET"),
+                eq("Delta testnet rejected the API credentials (HTTP 401, invalid_api_key)"), eq(Duration.ofMinutes(5)));
+    }
+
+    @Test
+    void forbiddenAlsoRaisesAuthAlertWithoutLeakingSecrets() {
+        server.expect(requestTo(BASE + "/v2/orders"))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN).contentType(MediaType.TEXT_PLAIN).body("Request blocked by CDN"));
+
+        assertThatThrownBy(() -> client.placeOrder(marketBuy())).isInstanceOf(DeltaApiException.class);
+
+        ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
+        verify(alerts).raiseThrottled(eq(AlertCode.VENUE_AUTH_FAILED), eq("DELTA_TESTNET"), message.capture(), any());
+        assertThat(message.getValue()).contains("HTTP 403").doesNotContain(FAKE_KEY, FAKE_SECRET);
+    }
+
+    @Test
+    void otherErrorsRaiseNoAuthAlert() {
+        server.expect(requestTo(BASE + "/v2/orders")).andRespond(withStatus(HttpStatus.BAD_REQUEST)
+                .contentType(MediaType.APPLICATION_JSON).body("{\"error\":{\"code\":\"insufficient_margin\"}}"));
+
+        assertThatThrownBy(() -> client.placeOrder(marketBuy())).isInstanceOf(DeltaApiException.class);
+
+        verify(alerts, never()).raiseThrottled(any(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void alertFailureDoesNotMaskTheDeltaError() {
+        when(alerts.raiseThrottled(any(), anyString(), anyString(), any())).thenThrow(new IllegalStateException("db down"));
+        server.expect(requestTo(BASE + "/v2/orders")).andRespond(withStatus(HttpStatus.UNAUTHORIZED));
+
+        assertThatThrownBy(() -> client.placeOrder(marketBuy()))
+                .isInstanceOfSatisfying(DeltaApiException.class, e -> assertThat(e.status()).isEqualTo(401));
+    }
+
+    @Test
     void nonJsonErrorBodyMapsToHttpStatusCode() {
         server.expect(requestTo(BASE + "/v2/orders"))
                 .andRespond(withStatus(HttpStatus.FORBIDDEN).contentType(MediaType.TEXT_PLAIN).body("Request blocked by CDN"));
@@ -335,7 +389,7 @@ class DeltaPrivateClientTest {
         assertThat(bad.isPresent()).isFalse();
         assertThat(padded.isPresent()).isTrue();
         assertThat(padded.apiKey()).isEqualTo(FAKE_KEY);
-        DeltaPrivateClient badClient = new DeltaPrivateClient(RestClient.builder(), guard, bad, clock);
+        DeltaPrivateClient badClient = new DeltaPrivateClient(RestClient.builder(), guard, bad, clock, alerts);
         assertThatThrownBy(badClient::authCheck).isInstanceOfSatisfying(DeltaApiException.class, e -> {
             assertThat(e.code()).isEqualTo("NO_CREDENTIALS");
             assertThat(e.getMessage()).doesNotContain("bad", FAKE_SECRET);

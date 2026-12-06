@@ -7,6 +7,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.vajra.contracts.common.v1.EventEnvelope;
+import com.vajra.contracts.events.v1.AlertRaised;
+import com.vajra.contracts.events.v1.AlertSeverity;
 import com.vajra.coreservice.api.ApiException;
 import com.vajra.coreservice.connector.Quote;
 import com.vajra.coreservice.connector.TradingVenue;
@@ -491,6 +494,40 @@ class OrderServiceIT {
             assertThat(fills(order.id())).isEmpty();
             assertThat(positions.find(Venue.PAPER, btcId)).isEmpty();
         }
+
+        @Test
+        void orderToUnknownRaisesCritical() {
+            when(venue.venue()).thenReturn(Venue.PAPER);
+            when(venue.place(any(), any())).thenThrow(new IllegalStateException("connection reset"));
+
+            Order order = throwingOrderService.place(market("unk-2", Side.BUY, 1)).order();
+
+            assertThat(alertKeys()).containsExactly("ORDER_STUCK_UNKNOWN");
+            AlertRaised alert = alerts().get(0);
+            assertThat(alert.getSeverity()).isEqualTo(AlertSeverity.ALERT_SEVERITY_CRITICAL);
+            assertThat(alert.getSource()).isEqualTo("core");
+            assertThat(alert.getMessage()).contains(order.id().toString(), "BTCUSD", "PAPER");
+        }
+    }
+
+    @Test
+    void staleSignalRaisesAlert() {
+        Order order = orderService.rejectWithoutRisk(market("stale-1", Side.BUY, 1), OrderService.STALE_SIGNAL).order();
+
+        assertThat(alertKeys()).containsExactly("STALE_SIGNAL");
+        AlertRaised alert = alerts().get(0);
+        assertThat(alert.getSeverity()).isEqualTo(AlertSeverity.ALERT_SEVERITY_WARN);
+        assertThat(alert.getSource()).isEqualTo("core");
+        assertThat(alert.getMessage()).contains(order.id().toString(), "BTCUSD");
+    }
+
+    @Test
+    void ordinaryRejectionRaisesNoAlert() {
+        tradingState.setHalted(true, "kill switch", clock.instant());
+
+        orderService.place(market("plain-reject", Side.BUY, 1));
+
+        assertThat(alertKeys()).isEmpty();
     }
 
     @Nested
@@ -581,6 +618,24 @@ class OrderServiceIT {
 
     private List<Fill> fills(UUID orderId) {
         return orderService.details(orderId).orElseThrow().fills();
+    }
+
+    private List<String> alertKeys() {
+        return jdbc.sql("select event_key from audit_event where event_type = 'alert.raised' order by occurred_at, id")
+                .query(String.class).list();
+    }
+
+    private List<AlertRaised> alerts() {
+        return jdbc.sql("select payload from audit_event where event_type = 'alert.raised' order by occurred_at, id")
+                .query(byte[].class).list().stream().map(OrderServiceIT::alertOf).toList();
+    }
+
+    private static AlertRaised alertOf(byte[] envelopeBytes) {
+        try {
+            return EventEnvelope.parseFrom(envelopeBytes).getPayload().unpack(AlertRaised.class);
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+            throw new AssertionError(e);
+        }
     }
 
     private long orderCount() {

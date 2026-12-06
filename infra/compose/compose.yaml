@@ -139,6 +139,8 @@ services:
       RISK_API_TOKEN: ${RISK_API_TOKEN}
       KAFKA_BOOTSTRAP: kafka:9092
       GATEWAY_UI_ORIGIN: ${GATEWAY_UI_ORIGIN:-http://localhost:8088}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
     # No kafka dependency: the gateway must start (and serve REST) while Kafka is down; the consumer keeps retrying.
     depends_on: { postgres: { condition: service_healthy } }
     mem_limit: 384m

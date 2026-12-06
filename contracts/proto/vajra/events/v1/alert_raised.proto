@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+package vajra.events.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option java_multiple_files = true;
+option java_package = "com.vajra.contracts.events.v1";
+
+enum AlertSeverity {
+  ALERT_SEVERITY_UNSPECIFIED = 0;
+  ALERT_SEVERITY_INFO = 1;
+  ALERT_SEVERITY_WARN = 2;
+  ALERT_SEVERITY_CRITICAL = 3;
+}
+
+// Emitted when a service wants the operator to know about something (topic alert.raised, key = code).
+// code is a stable identifier such as RECONCILE_MISMATCH; message is short, human readable and never holds secrets.
+message AlertRaised {
+  AlertSeverity severity = 1;
+  string source = 2; // core | signal | risk
+  string code = 3;
+  string message = 4;
+  google.protobuf.Timestamp occurred_at = 5;
+}

@@ -30,6 +30,9 @@ class FakePublisher:
             raise RuntimeError("broker down")
         self.published.append(row.signal_id)
 
+    async def publish_alert(self, alert: object) -> None:
+        pass
+
 
 @pytest.fixture
 def engine(settings: DatabaseSettings) -> Iterator[Engine]:

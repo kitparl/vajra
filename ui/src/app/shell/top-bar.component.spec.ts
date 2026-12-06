@@ -7,10 +7,11 @@ import { Session } from '../core/session';
 import { ApiService } from '../data/api.service';
 import { fakeLive } from '../data/fakes.testing';
 import { LiveService } from '../data/live.service';
-import { PnlSummary } from '../data/models';
+import { Alert, PnlSummary } from '../data/models';
+import { AlertsService } from '../alerts/alerts.service';
 import { TopBarComponent } from './top-bar.component';
 
-function setup(session: Session | null, reachable = true, loadSession: () => Promise<void> = async () => undefined) {
+function setup(session: Session | null, reachable = true, loadSession: () => Promise<void> = async () => undefined, alerts: Alert[] = []) {
   const state = signal<Session | null>(session);
   const auth = {
     session: state,
@@ -19,11 +20,12 @@ function setup(session: Session | null, reachable = true, loadSession: () => Pro
     logout: vi.fn<() => Promise<void>>(async () => state.set(null)),
   };
   const live = fakeLive();
-  const api = { pnl: vi.fn(async (): Promise<PnlSummary> => ({ realizedPnl: '1', feesPaid: '0.1', unrealizedPnl: '2', netPnl: '2.90000001' })) };
+  const api = { alerts: vi.fn(async () => alerts), pnl: vi.fn(async (): Promise<PnlSummary> => ({ realizedPnl: '1', feesPaid: '0.1', unrealizedPnl: '2', netPnl: '2.90000001' })) };
   TestBed.configureTestingModule({
     imports: [TopBarComponent],
     providers: [
       provideRouter([]),
+      AlertsService,
       { provide: AuthService, useValue: auth },
       { provide: LiveService, useValue: live },
       { provide: ApiService, useValue: api },
@@ -42,6 +44,38 @@ describe('TopBarComponent', () => {
   });
 
   afterEach(() => vi.useRealTimers());
+
+  it('bellShowsUnseenWarnAndCriticalCountAndClearsOnClick', async () => {
+    localStorage.clear();
+    const mk = (id: number, severity: Alert['severity']): Alert => ({ id, occurredAt: '2026-12-05T10:00:00Z', severity, source: 'core', code: 'C', message: 'm' });
+    const { el, fixture } = setup({ username: 'a', tradingMode: 'PAPER' }, true, undefined, [mk(3, 'CRITICAL'), mk(2, 'INFO'), mk(1, 'WARN')]);
+    expect(el.querySelector('button.bell')).toBeNull();
+    await fixture.whenStable();
+    await new Promise((r) => setTimeout(r, 0));
+    fixture.detectChanges();
+    const bell = el.querySelector<HTMLButtonElement>('button.bell')!;
+    expect(bell.getAttribute('aria-label')).toBe('2 unseen alerts');
+    expect(bell.textContent).toContain('2');
+    bell.click();
+    fixture.detectChanges();
+    // No desktop media match here: the bar only asks the shell to open the tab, it never marks seen itself.
+    expect(el.querySelector('button.bell')).not.toBeNull();
+  });
+
+  it('bellOnDesktopMarksSeen', async () => {
+    localStorage.clear();
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    const mk = (id: number): Alert => ({ id, occurredAt: '2026-12-05T10:00:00Z', severity: 'WARN', source: 'core', code: 'C', message: 'm' });
+    const { el, fixture } = setup({ username: 'a', tradingMode: 'PAPER' }, true, undefined, [mk(1)]);
+    await fixture.whenStable();
+    await new Promise((r) => setTimeout(r, 0));
+    fixture.detectChanges();
+    expect(el.querySelector('button.bell')!.getAttribute('aria-label')).toBe('1 unseen alert');
+    el.querySelector<HTMLButtonElement>('button.bell')!.click();
+    fixture.detectChanges();
+    expect(el.querySelector('button.bell')).toBeNull();
+    vi.unstubAllGlobals();
+  });
 
   it('modeBadgeShowsTextForTestnet', () => {
     const { el } = setup({ username: 'a', tradingMode: 'DELTA_TESTNET' });
@@ -223,9 +257,10 @@ describe('TopBarComponent', () => {
 
   it('reconnectHookRemovedOnDestroy', () => {
     const { fixture, live } = setup({ username: 'a', tradingMode: 'PAPER' });
-    expect(live.hookCount()).toBe(1);
+    // The bar's own hook plus the shell-scoped AlertsService's; only the bar's goes with the bar.
+    expect(live.hookCount()).toBe(2);
     fixture.destroy();
-    expect(live.hookCount()).toBe(0);
+    expect(live.hookCount()).toBe(1);
   });
 
   it('sessionUnknownOverridesHelloMode', () => {

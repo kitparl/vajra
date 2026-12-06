@@ -2,16 +2,22 @@ package com.vajra.coreservice.connector.delta;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.vajra.coreservice.alert.AlertCode;
+import com.vajra.coreservice.alert.AlertPublisher;
+import com.vajra.coreservice.connector.Venue;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -28,19 +34,24 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public class DeltaPrivateClient {
 
+    private static final Logger log = LoggerFactory.getLogger(DeltaPrivateClient.class);
     private static final int PAGE_SIZE = 100;
+    private static final Duration AUTH_ALERT_EVERY = Duration.ofMinutes(5);
 
     private final RestClient rest;
     private final DeltaRateLimitGuard guard;
     private final DeltaCredentials credentials;
     private final Clock clock;
+    private final AlertPublisher alerts;
     private final JsonMapper mapper = JsonMapper.builder().build();
 
-    public DeltaPrivateClient(RestClient.Builder builder, DeltaRateLimitGuard guard, DeltaCredentials credentials, Clock clock) {
+    public DeltaPrivateClient(RestClient.Builder builder, DeltaRateLimitGuard guard, DeltaCredentials credentials, Clock clock,
+            AlertPublisher alerts) {
         this.rest = builder.baseUrl(DeltaPublicClient.TESTNET_BASE_URL).defaultHeader(HttpHeaders.USER_AGENT, "vajra").build();
         this.guard = guard;
         this.credentials = credentials;
         this.clock = clock;
+        this.alerts = alerts;
     }
 
     /** Order request body. {@code limitPrice} is a string and is omitted for market orders. */
@@ -183,7 +194,21 @@ public class DeltaPrivateClient {
             return new DeltaApiException("Delta rate limit hit (HTTP 429)", true, "RATE_LIMITED", false, status, null);
         }
         String code = DeltaError.parse(mapper, e.getResponseBodyAsString(), status).code();
+        if (status == 401 || status == 403) {
+            raiseAuthAlert(status, code);
+        }
         return new DeltaApiException("Delta call failed: " + code + " (HTTP " + status + ")", false, code, status >= 500, status, null);
+    }
+
+    /** Own small transaction, at most once per 5 min; a failed alert write must never hide the Delta error. */
+    private void raiseAuthAlert(int status, String code) {
+        String detail = code.startsWith("HTTP_") ? "HTTP " + status : "HTTP " + status + ", " + code;
+        try {
+            alerts.raiseThrottled(AlertCode.VENUE_AUTH_FAILED, Venue.DELTA_TESTNET.name(),
+                    "Delta testnet rejected the API credentials (" + detail + ")", AUTH_ALERT_EVERY);
+        } catch (RuntimeException alertFailure) {
+            log.error("Venue auth alert could not be written", alertFailure);
+        }
     }
 
     private String json(Object body) {

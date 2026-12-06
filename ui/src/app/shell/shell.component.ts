@@ -1,4 +1,6 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, signal } from '@angular/core';
+import { AlertsPanelComponent } from '../alerts/alerts-panel.component';
+import { AlertsService } from '../alerts/alerts.service';
 import { ChartComponent } from '../chart/chart.component';
 import { LiveService } from '../data/live.service';
 import { OrdersComponent } from '../orders/orders.component';
@@ -8,15 +10,16 @@ import { TicketComponent } from '../ticket/ticket.component';
 import { WatchlistComponent } from '../watchlist/watchlist.component';
 import { TopBarComponent } from './top-bar.component';
 
-const PANELS = ['Watchlist', 'Chart', 'Ticket', 'Orders', 'Positions', 'Risk'] as const;
+const PANELS = ['Watchlist', 'Chart', 'Ticket', 'Orders', 'Positions', 'Risk', 'Alerts'] as const;
 type Panel = (typeof PANELS)[number];
 
 @Component({
   selector: 'app-shell',
-  imports: [TopBarComponent, WatchlistComponent, ChartComponent, TicketComponent, OrdersComponent, PositionsComponent, RiskPanelComponent],
+  imports: [TopBarComponent, WatchlistComponent, ChartComponent, TicketComponent, OrdersComponent, PositionsComponent, RiskPanelComponent, AlertsPanelComponent],
+  providers: [AlertsService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <app-top-bar />
+    <app-top-bar (openAlerts)="active.set('Alerts')" />
     <nav class="tabs" aria-label="Panels">
       @for (p of panels; track p) {
         <button type="button" [attr.aria-pressed]="active() === p" (click)="active.set(p)">{{ p }}</button>
@@ -33,6 +36,7 @@ type Panel = (typeof PANELS)[number];
             @case ('Orders') { <app-orders /> }
             @case ('Positions') { <app-positions /> }
             @case ('Risk') { <app-risk-panel /> }
+            @case ('Alerts') { <app-alerts-panel /> }
             @default { <p class="muted">Coming soon</p> }
           }
         </section>
@@ -54,8 +58,8 @@ type Panel = (typeof PANELS)[number];
     @media (min-width: 1024px) {
       .tabs { display: none; }
       .grid { display: grid; gap: var(--space-3); grid-template-columns: 260px 1fr 360px;
-        grid-template-rows: auto 1fr 1fr auto;
-        grid-template-areas: 'watch chart ticket' 'watch chart orders' 'watch chart positions' 'risk risk risk'; }
+        grid-template-rows: auto 1fr 1fr auto auto;
+        grid-template-areas: 'watch chart ticket' 'watch chart orders' 'watch chart positions' 'risk risk risk' 'alerts alerts alerts'; }
       .panel { display: block; }
       .watchlist { grid-area: watch; }
       .chart { grid-area: chart; }
@@ -63,6 +67,7 @@ type Panel = (typeof PANELS)[number];
       .orders { grid-area: orders; }
       .positions { grid-area: positions; }
       .risk { grid-area: risk; }
+      .alerts { grid-area: alerts; }
     }
   `,
 })
@@ -71,6 +76,13 @@ export class ShellComponent {
   protected readonly active = signal<Panel>('Watchlist');
 
   constructor() {
+    const alerts = inject(AlertsService);
+    // On a phone the Alerts tab is the panel being opened; on desktop the panel is clicked or the bell used instead.
+    effect(() => {
+      if (this.active() === 'Alerts') {
+        alerts.markSeen();
+      }
+    });
     const live = inject(LiveService);
     live.connect();
     inject(DestroyRef).onDestroy(() => live.disconnect());

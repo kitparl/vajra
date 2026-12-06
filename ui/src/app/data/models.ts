@@ -203,6 +203,18 @@ export interface PositionUpdate {
   updatedAt: string | null;
 }
 
+export type AlertSeverity = 'INFO' | 'WARN' | 'CRITICAL';
+
+/** One operator alert from GET /api/v1/alerts or a live `alert` message; `id` increases with time. */
+export interface Alert {
+  id: number;
+  occurredAt: string;
+  severity: AlertSeverity;
+  source: 'core' | 'signal' | 'risk';
+  code: string;
+  message: string;
+}
+
 export type LiveMessage =
   | { type: 'hello'; data: { tradingMode: string } }
   | { type: 'quote'; data: Quote[] }
@@ -210,6 +222,7 @@ export type LiveMessage =
   | { type: 'fill'; data: FillCreated }
   | { type: 'position'; data: PositionUpdate }
   | { type: 'risk'; data: RiskStatus }
+  | { type: 'alert'; data: Alert }
   | { type: 'upstream'; data: { upstream: 'core' | 'risk'; available: boolean } };
 
 /** Why a panel's call failed: which upstream was down, or a generic error. */

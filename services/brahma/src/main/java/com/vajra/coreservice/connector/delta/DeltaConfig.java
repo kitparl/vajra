@@ -1,5 +1,6 @@
 package com.vajra.coreservice.connector.delta;
 
+import com.vajra.coreservice.alert.AlertPublisher;
 import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;
@@ -33,10 +34,11 @@ class DeltaConfig {
     }
 
     @Bean
-    DeltaPrivateClient deltaPrivateClient(DeltaRateLimitGuard guard, DeltaCredentials credentials, Clock clock) {
+    DeltaPrivateClient deltaPrivateClient(DeltaRateLimitGuard guard, DeltaCredentials credentials, Clock clock,
+            AlertPublisher alerts) {
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
         factory.setReadTimeout(Duration.ofSeconds(5));
-        return new DeltaPrivateClient(RestClient.builder().requestFactory(factory), guard, credentials, clock);
+        return new DeltaPrivateClient(RestClient.builder().requestFactory(factory), guard, credentials, clock, alerts);
     }
 }

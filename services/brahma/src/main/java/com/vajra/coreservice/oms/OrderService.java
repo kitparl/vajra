@@ -1,5 +1,7 @@
 package com.vajra.coreservice.oms;
 
+import com.vajra.coreservice.alert.AlertCode;
+import com.vajra.coreservice.alert.AlertPublisher;
 import com.vajra.coreservice.api.ApiException;
 import com.vajra.coreservice.connector.TradingVenue;
 import com.vajra.coreservice.connector.Venue;
@@ -60,12 +62,13 @@ public class OrderService {
     private final OrderLifecycle lifecycle;
     private final FillRecorder fillRecorder;
     private final TradingProperties trading;
+    private final AlertPublisher alerts;
     private final Clock clock;
 
     OrderService(TransactionTemplate tx, OrderRepository orders, FillRepository fills, PositionRepository positions,
             InstrumentRepository instruments, RiskGate riskGate, TradingStateRepository tradingState,
             List<TradingVenue> venues, OrderLifecycle lifecycle, FillRecorder fillRecorder, TradingProperties trading,
-            Clock clock) {
+            AlertPublisher alerts, Clock clock) {
         this.tx = tx;
         this.orders = orders;
         this.fills = fills;
@@ -77,6 +80,7 @@ public class OrderService {
         this.lifecycle = lifecycle;
         this.fillRecorder = fillRecorder;
         this.trading = trading;
+        this.alerts = alerts;
         this.clock = clock;
     }
 
@@ -91,7 +95,14 @@ public class OrderService {
      */
     public PlaceOrderResult rejectWithoutRisk(OrderIntent raw, String reason) {
         return createOnce(raw,
-                (order, instrument) -> inTx(() -> lifecycle.riskDecided(order, OrderState.RISK_REJECTED, reason, null)));
+                (order, instrument) -> inTx(() -> {
+                    Order rejected = lifecycle.riskDecided(order, OrderState.RISK_REJECTED, reason, null);
+                    if (STALE_SIGNAL.equals(reason)) {
+                        alerts.raise(AlertCode.STALE_SIGNAL, "Stale signal rejected: order " + rejected.id() + " "
+                                + rejected.symbol() + " " + rejected.side() + " was never traded");
+                    }
+                    return rejected;
+                }));
     }
 
     /** Validates and creates the NEW order once per key; {@code next} runs only for a newly created order. */

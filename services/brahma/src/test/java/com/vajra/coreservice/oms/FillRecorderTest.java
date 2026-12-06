@@ -9,6 +9,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.vajra.coreservice.alert.AlertPublisher;
 import com.vajra.coreservice.audit.AuditWriter;
 import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.connector.VenueResult;
@@ -41,7 +42,7 @@ class FillRecorderTest {
     private final AuditWriter audit = mock(AuditWriter.class);
     private final MutableClock clock = new MutableClock(NOW);
     private final FillRecorder recorder = new FillRecorder(new TransactionTemplate(mock(PlatformTransactionManager.class)),
-            orders, fills, positions, new OrderLifecycle(orders, audit, clock), audit, clock);
+            orders, fills, positions, new OrderLifecycle(orders, audit, mock(AlertPublisher.class), clock), audit, clock);
     private final Order acked = order(OrderState.ACKED);
 
     @BeforeEach

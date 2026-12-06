@@ -53,6 +53,7 @@ class ReadApiIT {
         registry.add("vajra.upstream.risk-base-url", () -> "http://localhost:" + RISK.getAddress().getPort());
         registry.add("vajra.upstream.risk-api-token", () -> RISK_TOKEN);
         registry.add("vajra.upstream.timeout", () -> "PT1S");
+        registry.add("vajra.alert.watch-interval", () -> "PT1H"); // keep the alert watcher out of the call counts
     }
 
     @Value("${local.server.port}")

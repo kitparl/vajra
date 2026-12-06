@@ -1,5 +1,7 @@
 package com.vajra.coreservice.oms;
 
+import com.vajra.coreservice.alert.AlertCode;
+import com.vajra.coreservice.alert.AlertPublisher;
 import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.connector.VenueResult;
 import com.vajra.coreservice.connector.delta.DeltaApiException;
@@ -46,6 +48,7 @@ public class Reconciler {
     static final Duration UNKNOWN_NOT_FOUND_AFTER = Duration.ofSeconds(60);
     static final Duration FILL_OVERLAP = Duration.ofMinutes(5);
     static final Duration FILL_FIRST_LOOKBACK = Duration.ofHours(24);
+    static final Duration MISMATCH_ALERT_EVERY = Duration.ofMinutes(10);
     static final String NOT_FOUND_AT_VENUE = "NOT_FOUND_AT_VENUE";
     private static final Logger log = LoggerFactory.getLogger(Reconciler.class);
 
@@ -56,11 +59,12 @@ public class Reconciler {
     private final OrderService orderService;
     private final Optional<DeltaTradingVenue> delta;
     private final DeltaPrivateClient client;
+    private final AlertPublisher alerts;
     private final Clock clock;
 
     Reconciler(OrderRepository orders, FillRepository fills, PositionRepository positions,
             InstrumentRepository instruments, OrderService orderService, Optional<DeltaTradingVenue> delta,
-            DeltaPrivateClient client, Clock clock) {
+            DeltaPrivateClient client, AlertPublisher alerts, Clock clock) {
         this.orders = orders;
         this.fills = fills;
         this.positions = positions;
@@ -68,6 +72,7 @@ public class Reconciler {
         this.orderService = orderService;
         this.delta = delta;
         this.client = client;
+        this.alerts = alerts;
         this.clock = clock;
     }
 
@@ -80,7 +85,20 @@ public class Reconciler {
             total = total.plus(isolated("positions", this::comparePositions));
         }
         log.info("Reconcile done: checked={} resolved={} mismatches={}", total.checked(), total.resolved(), total.mismatches());
+        if (total.mismatches() > 0) {
+            raiseMismatchAlert(total.mismatches());
+        }
         return total;
+    }
+
+    /** The same mismatches repeat every run until someone fixes them: an unchanged count alerts at most every 10 min. */
+    private void raiseMismatchAlert(int mismatches) {
+        try {
+            alerts.raiseThrottled(AlertCode.RECONCILE_MISMATCH, AlertCode.RECONCILE_MISMATCH.name(),
+                    "Reconcile found " + mismatches + " mismatch(es); see core-service logs", MISMATCH_ALERT_EVERY);
+        } catch (RuntimeException e) {
+            log.error("Reconcile mismatch alert could not be written", e);
+        }
     }
 
     private static ReconcileSummary isolated(String step, Supplier<ReconcileSummary> body) {

@@ -4,6 +4,7 @@ import com.google.protobuf.Timestamp;
 import com.vajra.contracts.events.v1.FillCreated;
 import com.vajra.contracts.events.v1.OrderUpdated;
 import com.vajra.contracts.events.v1.PositionUpdated;
+import com.vajra.gatewaybff.alert.Alert;
 import java.time.Instant;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -89,6 +90,17 @@ class LiveMessages {
                 .put("feesPaid", p.getFeesPaid())
                 .put("updatedAt", iso(p.hasUpdatedAt(), p.getUpdatedAt()));
         return envelope("position", data);
+    }
+
+    String alert(Alert a) {
+        ObjectNode data = mapper.createObjectNode()
+                .put("id", a.id())
+                .put("occurredAt", a.occurredAt().toString())
+                .put("severity", a.severity().name())
+                .put("source", a.source())
+                .put("code", a.code())
+                .put("message", a.message());
+        return envelope("alert", data);
     }
 
     private String envelope(String type, JsonNode data) {

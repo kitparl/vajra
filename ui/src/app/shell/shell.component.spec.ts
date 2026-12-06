@@ -37,6 +37,7 @@ describe('ShellComponent', () => {
             riskStatus: async () => ({ halted: false, events: [] }),
             riskLimits: async () => [],
             riskRejections: async () => [],
+            alerts: async () => [{ id: 7, occurredAt: '2026-12-05T10:00:00Z', severity: 'CRITICAL', source: 'risk', code: 'X', message: 'm' }],
             pnl: async () => ({ realizedPnl: null, feesPaid: null, unrealizedPnl: null, netPnl: null }),
           },
         },
@@ -56,7 +57,7 @@ describe('ShellComponent', () => {
     return { fixture, el: fixture.nativeElement as HTMLElement };
   }
 
-  it('rendersSixPanels', () => {
+  it('rendersSevenPanels', () => {
     const { el } = setup();
     expect(Array.from(el.querySelectorAll('section h2')).map((h) => h.textContent)).toEqual([
       'Watchlist',
@@ -65,6 +66,7 @@ describe('ShellComponent', () => {
       'Orders',
       'Positions',
       'Risk',
+      'Alerts',
     ]);
   });
 
@@ -76,6 +78,36 @@ describe('ShellComponent', () => {
     expect(tabs[3].getAttribute('aria-pressed')).toBe('true');
     expect(el.querySelectorAll('section.active').length).toBe(1);
     expect(el.querySelector('section.active h2')!.textContent).toBe('Orders');
+  });
+
+  const settle = async (fixture: { whenStable: () => Promise<unknown>; detectChanges: () => void }) => {
+    await fixture.whenStable();
+    await new Promise((r) => setTimeout(r, 0));
+    fixture.detectChanges();
+  };
+
+  it('alertsTabMarksAlertsSeen', async () => {
+    localStorage.clear();
+    const { fixture, el } = setup();
+    await settle(fixture);
+    expect(el.querySelector('button.bell')).not.toBeNull();
+    const tabs = el.querySelectorAll<HTMLButtonElement>('nav button');
+    expect(tabs[6].textContent).toBe('Alerts');
+    tabs[6].click();
+    await settle(fixture);
+    expect(el.querySelector('section.active h2')!.textContent).toBe('Alerts');
+    expect(el.querySelector('button.bell')).toBeNull();
+  });
+
+  it('bellOpensAlertsTabOnPhone', async () => {
+    localStorage.clear();
+    const { fixture, el } = setup();
+    await settle(fixture);
+    el.querySelector<HTMLButtonElement>('button.bell')!.click();
+    fixture.detectChanges();
+    expect(el.querySelector('section.active h2')!.textContent).toBe('Alerts');
+    await settle(fixture);
+    expect(el.querySelector('button.bell')).toBeNull();
   });
 
   it('mountsRealPanelsAndConnectsLive', () => {

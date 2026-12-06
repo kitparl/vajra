@@ -4,6 +4,7 @@ import { Router } from '@angular/router';
 import { Observable, firstValueFrom, timeout } from 'rxjs';
 import { AuthService } from '../core/auth.service';
 import {
+  Alert,
   Candle,
   Instrument,
   Order,
@@ -90,6 +91,11 @@ export class ApiService {
   /** Newest first. */
   riskRejections(limit = 50): Promise<RiskRejection[]> {
     return this.get(`/risk/rejections?limit=${limit}`);
+  }
+
+  /** Newest first. */
+  alerts(limit = 50): Promise<Alert[]> {
+    return this.get(`/alerts?limit=${limit}`);
   }
 
   /** Rejects with HttpErrorResponse (any non-2xx) or a TimeoutError; the caller decides what "unknown" means. */

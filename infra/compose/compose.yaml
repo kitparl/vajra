@@ -198,6 +198,8 @@ services:
       DB_PASSWORD: ${RESEARCH_DB_PASSWORD}
       CORE_BASE_URL: http://core-service:8081
       ARTIFACTS_DIR: /artifacts
+      # Promotion gate evidence (Phase 6 slice 3). Empty means the gate answers 503; see docs/knowledge/0037.
+      SIGNAL_BASE_URL: ${SIGNAL_BASE_URL:-}
     # Model artifacts (Phase 6) live on the laptop in the git-ignored research-artifacts/ folder.
     volumes: ["../../research-artifacts:/artifacts"]
     depends_on: { postgres: { condition: service_healthy } }

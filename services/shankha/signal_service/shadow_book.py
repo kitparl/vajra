@@ -24,6 +24,7 @@ CLOSED = "closed"
 NO_FEATURES = "no_features"
 ERROR = "error"
 HISTORY_GAP = "history_gap"
+MODEL_REPLACED = "model_replaced"
 _MINUTE = timedelta(minutes=1)
 _MAX_REASON = 200
 
@@ -89,6 +90,16 @@ class ShadowStore:
             row = conn.execute(sql, {"n": model_name, "v": model_version, "s": symbol}).first()
         return ShadowDecision(*row) if row else None
 
+    def retire_open_of_other_versions(self, model_name: str, current_version: int, symbol: str) -> int:
+        """Mark open rows left by an older model version as model_replaced; returns how many rows changed."""
+        sql = text(
+            "update signal.shadow_decision set status = :replaced "
+            "where model_name = :n and model_version <> :v and symbol = :s and status = 'open'"
+        )
+        with self._engine.begin() as conn:
+            result = conn.execute(sql, {"replaced": MODEL_REPLACED, "n": model_name, "v": current_version, "s": symbol})
+        return result.rowcount
+
     def exists(self, model_name: str, model_version: int, symbol: str, decision_time: datetime) -> bool:
         sql = text(
             "select exists (select 1 from signal.shadow_decision "
@@ -121,7 +132,8 @@ class ShadowStore:
         counts_sql = text(
             "select count(*), count(*) filter (where would_allow), count(*) filter (where not would_allow), "
             "count(*) filter (where status = 'open'), count(*) filter (where status = 'no_features'), "
-            f"count(*) filter (where status = 'error'), min(decision_time) from signal.shadow_decision {where}"
+            "count(*) filter (where status = 'error'), count(*) filter (where status = 'model_replaced'), "
+            f"min(decision_time) from signal.shadow_decision {where}"
         )
         groups_sql = text(
             "select would_allow, count(*), coalesce(sum(net_pnl), 0), coalesce(sum(fees), 0), "
@@ -129,7 +141,9 @@ class ShadowStore:
             "group by would_allow"
         )
         with self._engine.connect() as conn:
-            decisions, allowed, blocked, open_, no_features, error, since = conn.execute(counts_sql, params).one()
+            decisions, allowed, blocked, open_, no_features, error, replaced, since = conn.execute(
+                counts_sql, params
+            ).one()
             groups = {
                 allow: (n, Decimal(net), Decimal(fee), wins)
                 for allow, n, net, fee, wins in conn.execute(groups_sql, params)
@@ -146,6 +160,7 @@ class ShadowStore:
                 "open": open_,
                 "no_features": no_features,
                 "error": error,
+                "model_replaced": replaced,
             },
             "allowed": _group(*allow_g),
             "blocked": _group(*block_g),

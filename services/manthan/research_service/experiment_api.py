@@ -64,7 +64,7 @@ def _candidate(result: ExperimentResult, params: dict[str, Any]) -> CandidateMod
     )
 
 
-def _model_json(model: ModelVersion) -> dict[str, Any]:
+def model_json(model: ModelVersion) -> dict[str, Any]:
     return {
         "id": str(model.id),
         "name": model.name,
@@ -95,7 +95,7 @@ def _experiment_json(experiment: ExperimentRecord, model: ModelVersion | None) -
         "error": experiment.error,
         "metrics": experiment.metrics,
         "code_hash": experiment.code_hash,
-        "model_version": None if model is None else _model_json(model),
+        "model_version": None if model is None else model_json(model),
     }
 
 
@@ -155,14 +155,14 @@ def experiment_router(core: CoreClient, registry: ModelRegistry, clock: Callable
 
     @router.get("/models")
     def list_models() -> list[dict[str, Any]]:
-        return [_model_json(m) for m in registry.list_models()]
+        return [model_json(m) for m in registry.list_models()]
 
     @router.get("/models/{model_id}")
     def get_model(model_id: UUID) -> dict[str, Any]:
         model = registry.get_model(model_id)
         if model is None:
             raise HTTPException(404, detail="model not found")
-        return _model_json(model)
+        return model_json(model)
 
     @router.post("/models/{model_id}/export")
     def export_model(model_id: UUID) -> dict[str, Any]:
@@ -177,6 +177,6 @@ def experiment_router(core: CoreClient, registry: ModelRegistry, clock: Callable
             raise HTTPException(409, detail=str(error)) from error
         shadow = registry.set_status(model_id, STATUS_SHADOW)
         manifest = json.loads((bundle / MANIFEST_FILE).read_text())
-        return {"model_version": _model_json(shadow), "bundle_path": str(bundle), "manifest": manifest}
+        return {"model_version": model_json(shadow), "bundle_path": str(bundle), "manifest": manifest}
 
     return router

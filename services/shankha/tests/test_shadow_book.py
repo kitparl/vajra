@@ -202,7 +202,15 @@ def test_summary_and_decisions(engine: Engine, fake_model: Any) -> None:
     (row,) = _rows(engine)[1:]  # TRADE starts at T0 too, so version 1's row sorts second
 
     assert summary["since"] == candles[DECISION].open_time
-    assert summary["counts"] == {"decisions": 1, "allowed": 1, "blocked": 0, "open": 0, "no_features": 0, "error": 0}
+    assert summary["counts"] == {
+        "decisions": 1,
+        "allowed": 1,
+        "blocked": 0,
+        "open": 0,
+        "no_features": 0,
+        "error": 0,
+        "model_replaced": 0,
+    }
     assert summary["allowed"] == {"trades": 1, "net_pnl": row["net_pnl"], "fees": row["fees"], "win_rate": Decimal(0)}
     assert summary["blocked"] == {"trades": 0, "net_pnl": Decimal(0), "fees": Decimal(0), "win_rate": None}
     assert summary["all"] == summary["allowed"]
@@ -305,3 +313,37 @@ def test_loaded_model_gets_a_book(
     assert (app.state.shadow.enabled, app.state.shadow.model, app.state.shadow.reason) == (True, model, None)
     assert isinstance(app.state.shadow_store, ShadowStore)
     assert _alert_codes(engine) == []
+
+
+def _seed_row(engine: Engine, minute: int, version: int, status: str) -> None:
+    sql = text(
+        "insert into signal.shadow_decision (id, model_name, model_version, symbol, decision_time, created_at, status) "
+        "values (:id, 'tiny', :v, 'BTCUSD', :t, :t, :status)"
+    )
+    with engine.begin() as conn:
+        conn.execute(sql, {"id": uuid.uuid4(), "v": version, "t": T0 + timedelta(minutes=minute), "status": status})
+
+
+def _statuses(engine: Engine) -> dict[int, str]:
+    sql = text("select model_version, status from signal.shadow_decision")
+    with engine.connect() as conn:
+        return {v: s for v, s in conn.execute(sql)}
+
+
+def test_retire_open_of_other_versions_marks_old_open_rows(engine: Engine) -> None:
+    _seed_row(engine, 0, 1, "open")
+    _seed_row(engine, 1, 2, "open")
+
+    changed = ShadowStore(engine).retire_open_of_other_versions("tiny", 2, "BTCUSD")
+
+    assert changed == 1
+    assert _statuses(engine) == {1: "model_replaced", 2: "open"}
+
+
+def test_retire_ignores_closed_rows(engine: Engine) -> None:
+    _seed_row(engine, 0, 1, "closed")
+
+    changed = ShadowStore(engine).retire_open_of_other_versions("tiny", 2, "BTCUSD")
+
+    assert changed == 0
+    assert _statuses(engine) == {1: "closed"}

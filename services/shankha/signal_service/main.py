@@ -91,6 +91,10 @@ def create_app(
             app.state.shadow = _load_shadow(shadow_settings, strategy_settings, engine)
             book = None
             if app.state.shadow.model is not None:
+                shadow_model = app.state.shadow.model
+                ShadowStore(engine).retire_open_of_other_versions(
+                    shadow_model.name, shadow_model.version, strategy_settings.sma_symbol
+                )
                 book = ShadowBook(engine, app.state.shadow.model, strategy, strategy_settings.sma_symbol, _utc_now)
             sma_runner = SmaCrossRunner(
                 SignalLog(engine),

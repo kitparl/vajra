@@ -10,7 +10,7 @@ import json
 import logging
 import subprocess
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -20,9 +20,12 @@ import vajra_strategies
 from sqlalchemy import Engine, text
 from sqlalchemy.engine import Connection, Row
 
+from research_service.promotion_gate import GateReport
+
 MODEL_NAME = "sma_regime_filter"
 STATUS_CANDIDATE = "candidate"
 STATUS_SHADOW = "shadow"
+STATUS_PAPER = "paper"
 _GIT_TIMEOUT_SECONDS = 2
 # first key of the two-key advisory lock: keeps research locks apart from other services' keys
 LOCK_NAMESPACE = 0x52455345
@@ -34,6 +37,10 @@ UNKNOWN = "unknown"
 
 class ArtifactIntegrityError(Exception):
     """The artifact file is missing or does not match the registered sha256."""
+
+
+class InvalidTransition(Exception):
+    """The model is not in the status this change requires (another call may have changed it first)."""
 
 
 @dataclass(frozen=True)
@@ -316,6 +323,42 @@ class ModelRegistry:
             ).one_or_none()
         if row is None:
             raise LookupError(f"model not found: {model_id}")
+        return _model(row)
+
+    def promote_to_paper(self, model_id: uuid.UUID, report: GateReport) -> ModelVersion:
+        """shadow -> paper with its audit row, in one transaction.
+
+        The update is conditional on status 'shadow', so of two concurrent calls exactly one succeeds; the other
+        raises InvalidTransition. Raises LookupError if the model does not exist.
+        """
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                text(
+                    "update research.model_version set status = :paper where id = :id and status = :shadow "
+                    f"returning {_MODEL_COLUMNS}"
+                ),
+                {"id": model_id, "paper": STATUS_PAPER, "shadow": STATUS_SHADOW},
+            ).one_or_none()
+            if row is None:
+                known = conn.execute(
+                    text("select status from research.model_version where id = :id"), {"id": model_id}
+                ).scalar_one_or_none()
+                if known is None:
+                    raise LookupError(f"model not found: {model_id}")
+                raise InvalidTransition(f"model status is {known}, not {STATUS_SHADOW}")
+            conn.execute(
+                text(
+                    "insert into research.model_promotion (id, model_id, from_status, to_status, report) "
+                    "values (:id, :model_id, :from_status, :to_status, cast(:report as jsonb))"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "model_id": model_id,
+                    "from_status": STATUS_SHADOW,
+                    "to_status": STATUS_PAPER,
+                    "report": json.dumps(asdict(report)),
+                },
+            )
         return _model(row)
 
     def list_models(self) -> list[ModelVersion]:

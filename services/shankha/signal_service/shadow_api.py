@@ -1,6 +1,6 @@
 """Internal read API for shadow results; the gateway proxies it to the terminal's Shadow panel."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Any
 
@@ -9,7 +9,15 @@ from fastapi import APIRouter, Query, Request
 from signal_service.shadow_book import ShadowState, ShadowStore
 
 _EMPTY_GROUP: dict[str, Any] = {"trades": 0, "net_pnl": "0", "fees": "0", "win_rate": None}
-_EMPTY_COUNTS = {"decisions": 0, "allowed": 0, "blocked": 0, "open": 0, "no_features": 0, "error": 0}
+_EMPTY_COUNTS = {
+    "decisions": 0,
+    "allowed": 0,
+    "blocked": 0,
+    "open": 0,
+    "no_features": 0,
+    "error": 0,
+    "model_replaced": 0,
+}
 
 
 def _text(value: Decimal | None) -> str | None:
@@ -50,6 +58,7 @@ def shadow_router() -> APIRouter:
             "model": _model_json(state),
             "enabled": state.enabled,
             "since": None,
+            "days_observed": 0,
             "counts": dict(_EMPTY_COUNTS),
             "allowed": dict(_EMPTY_GROUP),
             "blocked": dict(_EMPTY_GROUP),
@@ -59,6 +68,8 @@ def shadow_router() -> APIRouter:
             return body
         found = store.summary(state.model.name, state.model.version)
         body["since"] = _iso(found["since"])
+        if found["since"] is not None:
+            body["days_observed"] = (datetime.now(UTC) - found["since"]).days
         body["counts"] = found["counts"]
         for name in ("allowed", "blocked", "all"):
             body[name] = _group_json(found[name])

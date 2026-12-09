@@ -87,7 +87,15 @@ def test_summary_groups_allowed_blocked_all(client: TestClient, engine: Engine, 
     assert body["enabled"] is True
     assert body["model"] == {"name": "tiny", "version": 1, "loaded": True, "reason": None}
     assert datetime.fromisoformat(body["since"]) == T0
-    assert body["counts"] == {"decisions": 7, "allowed": 4, "blocked": 2, "open": 1, "no_features": 1, "error": 0}
+    assert body["counts"] == {
+        "decisions": 7,
+        "allowed": 4,
+        "blocked": 2,
+        "open": 1,
+        "no_features": 1,
+        "error": 0,
+        "model_replaced": 0,
+    }
     assert {k: Decimal(v) for k, v in body["allowed"].items() if k != "trades"} == {
         "net_pnl": Decimal("9.5"),
         "fees": Decimal("1.5"),
@@ -111,7 +119,15 @@ def test_summary_when_disabled(client: TestClient, engine: Engine) -> None:
     assert body["enabled"] is False
     assert body["model"] == {"name": None, "version": None, "loaded": False, "reason": None}
     assert body["since"] is None
-    assert body["counts"] == {"decisions": 0, "allowed": 0, "blocked": 0, "open": 0, "no_features": 0, "error": 0}
+    assert body["counts"] == {
+        "decisions": 0,
+        "allowed": 0,
+        "blocked": 0,
+        "open": 0,
+        "no_features": 0,
+        "error": 0,
+        "model_replaced": 0,
+    }
     assert body["all"] == {"trades": 0, "net_pnl": "0", "fees": "0", "win_rate": None}
 
 
@@ -150,3 +166,25 @@ def test_decisions_newest_first_and_limit_422(client: TestClient, engine: Engine
     assert len(client.get("/api/v1/shadow/decisions").json()) == 3
     assert client.get("/api/v1/shadow/decisions", params={"limit": 0}).status_code == 422
     assert client.get("/api/v1/shadow/decisions", params={"limit": 201}).status_code == 422
+
+
+def test_summary_has_days_observed_and_model_replaced_count(
+    client: TestClient, engine: Engine, fake_model: Any
+) -> None:
+    now = datetime.now(UTC)
+    old = (now - timedelta(days=15, hours=1) - T0) // timedelta(minutes=1)
+    _seed(engine, old, allow=True, net="2", fees="0.1")
+    _seed(engine, old + 5, allow=True, status="model_replaced")
+    client.app.state.shadow = _loaded(fake_model)  # type: ignore[attr-defined]
+
+    body = client.get("/api/v1/shadow/summary").json()
+
+    assert body["days_observed"] == 15
+    assert body["counts"]["model_replaced"] == 1
+    assert body["allowed"]["trades"] == 1
+
+
+def test_summary_days_observed_is_zero_without_decisions(client: TestClient, fake_model: Any) -> None:
+    client.app.state.shadow = _loaded(fake_model)  # type: ignore[attr-defined]
+
+    assert client.get("/api/v1/shadow/summary").json()["days_observed"] == 0

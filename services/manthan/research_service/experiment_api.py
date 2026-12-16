@@ -59,7 +59,7 @@ def _candidate(result: ExperimentResult, params: dict[str, Any]) -> CandidateMod
         train_start=datetime.fromisoformat(window["train_start"]),
         train_end=datetime.fromisoformat(window["train_end"]),
         features=list(FEATURE_NAMES),
-        params=params,
+        params={**params, "drift_reference": result.drift_reference},
         threshold=params["threshold"],
     )
 

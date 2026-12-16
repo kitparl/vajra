@@ -14,7 +14,16 @@ from vajra_strategies.features import FEATURE_NAMES
 FAST, SLOW, SYMBOL = 20, 60, "BTCUSD"
 
 
-def _build_bundle(directory: Path, *, features: list[str] | None = None, slow: int = SLOW):
+_MISSING = object()
+
+
+def _reference() -> dict[str, dict[str, list[float]]]:
+    return {name: {"edges": [0.1 * i for i in range(1, 10)], "expected": [0.1] * 10} for name in FEATURE_NAMES}
+
+
+def _build_bundle(
+    directory: Path, *, features: list[str] | None = None, slow: int = SLOW, drift_reference: object = _MISSING
+):
     rng = np.random.default_rng(7)
     x = rng.normal(size=(200, len(FEATURE_NAMES)))
     y = (x[:, 0] + rng.normal(scale=0.5, size=200) > 0).astype(int)
@@ -40,6 +49,8 @@ def _build_bundle(directory: Path, *, features: list[str] | None = None, slow: i
         "exported_at": "2026-06-02T00:00:00+00:00",
         "source_artifact_sha256": "0" * 64,
     }
+    if drift_reference is not _MISSING:
+        manifest["drift_reference"] = drift_reference
     (directory / "manifest.json").write_text(json.dumps(manifest))
     return model, x
 
@@ -95,4 +106,43 @@ def test_bundle_rejected_non_skops_file(tmp_path: Path) -> None:
     manifest["model_file"] = "model.pkl"
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
     with pytest.raises(BundleRejected, match="model_file"):
+        load_bundle(tmp_path, FAST, SLOW, SYMBOL)
+
+
+def test_load_bundle_reads_drift_reference(tmp_path: Path) -> None:
+    _build_bundle(tmp_path, drift_reference=_reference())
+
+    assert load_bundle(tmp_path, FAST, SLOW, SYMBOL).drift_reference == _reference()
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_load_bundle_without_drift_reference_still_loads(tmp_path: Path, missing: bool) -> None:
+    if missing:
+        _build_bundle(tmp_path)
+    else:
+        _build_bundle(tmp_path, drift_reference=None)
+
+    assert load_bundle(tmp_path, FAST, SLOW, SYMBOL).drift_reference is None
+
+
+def _with_edges(edges: object) -> dict[str, object]:
+    reference: dict[str, object] = dict(_reference())
+    reference[FEATURE_NAMES[0]] = {"edges": edges, "expected": [0.1] * 10}
+    return reference
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "not a dict",
+        _with_edges([0.5] * 8),  # wrong number of edges
+        _with_edges(["x"] * 9),  # not numbers
+        {name: v for name, v in _reference().items() if name != FEATURE_NAMES[0]},  # a feature missing
+        {**_reference(), FEATURE_NAMES[0]: {"edges": [0.0] * 9}},  # expected missing
+    ],
+)
+def test_load_bundle_rejects_malformed_drift_reference(tmp_path: Path, reference: object) -> None:
+    _build_bundle(tmp_path, drift_reference=reference)
+
+    with pytest.raises(BundleRejected, match="drift_reference malformed"):
         load_bundle(tmp_path, FAST, SLOW, SYMBOL)

@@ -6,6 +6,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Request
 
+from signal_service.drift import DRIFT_WINDOW, drift_report
 from signal_service.shadow_book import ShadowState, ShadowStore
 
 _EMPTY_GROUP: dict[str, Any] = {"trades": 0, "net_pnl": "0", "fees": "0", "win_rate": None}
@@ -74,6 +75,21 @@ def shadow_router() -> APIRouter:
         for name in ("allowed", "blocked", "all"):
             body[name] = _group_json(found[name])
         return body
+
+    @router.get("/drift")
+    def drift(request: Request) -> dict[str, Any]:
+        state: ShadowState = request.app.state.shadow
+        store: ShadowStore = request.app.state.shadow_store
+        model = state.model
+        rows = store.recent_features(model.name, model.version, DRIFT_WINDOW) if model else []
+        report = drift_report(model.drift_reference if model else None, rows)
+        return {
+            "model": _model_json(state),
+            "status": report.status,
+            "samples": report.samples,
+            "window": DRIFT_WINDOW,
+            "features": [{"name": f.name, "psi": f.psi, "status": f.status} for f in report.features],
+        }
 
     @router.get("/decisions")
     def decisions(request: Request, limit: Annotated[int, Query(ge=1, le=200)] = 50) -> list[dict[str, Any]]:

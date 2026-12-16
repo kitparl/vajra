@@ -9,7 +9,8 @@ from vajra_common.core_client import CoreClient, CoreUnavailable
 from vajra_strategies import Candle, SmaCross
 from vajra_strategies.features import history_needed
 
-from signal_service.alerts import SHADOW_ERROR, WARN
+from signal_service.alerts import SHADOW_DRIFT, SHADOW_ERROR, WARN
+from signal_service.drift import ALERT
 from signal_service.outbox import MAX_SIGNAL_AGE, Publisher, publish_if_fresh, republish_pending
 from signal_service.settings import StrategySettings
 from signal_service.shadow_book import ShadowBook
@@ -20,6 +21,8 @@ EXTRA_CANDLES = 5 + 3  # decision span slack plus the dropped snapshot and sync 
 CANDLE_INDEX = "signal_log_candle_uidx"
 MAX_SHADOW_HISTORY = timedelta(hours=24)  # restart recovery window for an open shadow decision
 SHADOW_ALERT_INTERVAL = timedelta(minutes=10)
+DRIFT_CHECK_INTERVAL = timedelta(minutes=10)
+DRIFT_ALERT_INTERVAL = timedelta(hours=24)
 log = logging.getLogger(__name__)
 
 
@@ -52,6 +55,8 @@ class SmaCrossRunner:
         self._clock = clock
         self._book = book
         self._last_shadow_alert: datetime | None = None
+        self._last_drift_check: datetime | None = None
+        self._last_drift_alert: datetime | None = None
 
     async def tick(self) -> None:
         now = self._clock()
@@ -73,6 +78,7 @@ class SmaCrossRunner:
             return
         await self._signal_step(closed, position, now)
         await self._shadow_step(now, last.open_time)
+        self._drift_step(now)
 
     async def _signal_step(self, closed: Sequence[Candle], position: int, now: datetime) -> None:
         symbol = self._settings.sma_symbol
@@ -124,6 +130,28 @@ class SmaCrossRunner:
                 self._book.step(closed, self._buy_signal_id)
         except Exception as error:
             self._shadow_failed(now, error)
+
+    def _drift_step(self, now: datetime) -> None:
+        """Monitoring only: at most one check per DRIFT_CHECK_INTERVAL, one SHADOW_DRIFT alert per DRIFT_ALERT_INTERVAL.
+
+        A failure is logged and never reaches the runner; the result never changes a signal.
+        """
+        if self._book is None:
+            return
+        if self._last_drift_check is not None and now - self._last_drift_check < DRIFT_CHECK_INTERVAL:
+            return
+        self._last_drift_check = now
+        try:
+            report = self._book.drift()
+            if report.status != ALERT:
+                return
+            if self._last_drift_alert is not None and now - self._last_drift_alert < DRIFT_ALERT_INTERVAL:
+                return
+            drifted = ", ".join(f.name for f in report.features if f.status == ALERT)
+            self._log.alerts.insert(now, SHADOW_DRIFT, WARN, f"shadow drift: {drifted}"[:500])
+            self._last_drift_alert = now
+        except Exception:
+            log.exception("drift check failed, trading continues")
 
     def _buy_signal_id(self, candle_time: datetime) -> UUID | None:
         return self._log.signal_id_for_candle(self._strategy.name, self._settings.sma_symbol, "BUY", candle_time)

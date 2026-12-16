@@ -34,6 +34,7 @@ MANIFEST_KEYS = {
     "train_end",
     "exported_at",
     "source_artifact_sha256",
+    "drift_reference",
 }
 
 
@@ -121,3 +122,25 @@ def test_export_finds_artifact_by_name_when_stored_path_is_gone(
         )
 
     assert client.post(f"/api/v1/models/{model['id']}/export").status_code == 200
+
+
+def test_export_manifest_carries_drift_reference_for_every_feature(client: TestClient) -> None:
+    model = _register(client)
+
+    manifest = client.post(f"/api/v1/models/{model['id']}/export").json()["manifest"]
+
+    assert set(manifest["drift_reference"]) == set(model["features"])  # jsonb does not keep key order
+    assert all(len(f["edges"]) == 9 and len(f["expected"]) == 10 for f in manifest["drift_reference"].values())
+
+
+def test_export_of_model_without_reference_writes_null(client: TestClient, migrated: DatabaseSettings) -> None:  # noqa: F811
+    model = _register(client)
+    with create_engine_from(migrated).begin() as conn:  # a model registered before drift references existed
+        conn.execute(
+            text("update research.model_version set params = params - 'drift_reference' where id = :i"),
+            {"i": model["id"]},
+        )
+
+    manifest = client.post(f"/api/v1/models/{model['id']}/export").json()["manifest"]
+
+    assert manifest["drift_reference"] is None

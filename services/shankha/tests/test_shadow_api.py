@@ -1,3 +1,4 @@
+import json
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -14,6 +15,7 @@ from sqlalchemy import Engine, text
 from vajra_common.db import create_engine_from
 from vajra_common.migrations import run_migrations
 from vajra_common.settings import DatabaseSettings
+from vajra_strategies.features import FEATURE_NAMES
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
 T0 = datetime(2026, 1, 1, 8, 0, tzinfo=UTC)
@@ -188,3 +190,47 @@ def test_summary_days_observed_is_zero_without_decisions(client: TestClient, fak
     client.app.state.shadow = _loaded(fake_model)  # type: ignore[attr-defined]
 
     assert client.get("/api/v1/shadow/summary").json()["days_observed"] == 0
+
+
+def _reference() -> dict[str, Any]:
+    return {name: {"edges": [0.1 * i for i in range(1, 10)], "expected": [0.1] * 10} for name in FEATURE_NAMES}
+
+
+def _seed_features(engine: Engine, minute: int, features: dict[str, float]) -> None:
+    sql = text(
+        "insert into signal.shadow_decision (id, model_name, model_version, symbol, decision_time, created_at, "
+        "status, features) values (:id, 'tiny', 1, 'BTCUSD', :t, :t, 'closed', cast(:f as jsonb))"
+    )
+    with engine.begin() as conn:
+        conn.execute(sql, {"id": uuid.uuid4(), "t": T0 + timedelta(minutes=minute), "f": json.dumps(features)})
+
+
+def test_drift_endpoint_reports_per_feature_status(client: TestClient, engine: Engine, fake_model: Any) -> None:
+    shifted = FEATURE_NAMES[0]
+    for i in range(200):
+        value = (i + 0.5) / 200
+        _seed_features(engine, i, {name: 5.0 if name == shifted else value for name in FEATURE_NAMES})
+    client.app.state.shadow = ShadowState(enabled=True, model=fake_model(drift_reference=_reference()), reason=None)  # type: ignore[attr-defined]
+
+    body = client.get("/api/v1/shadow/drift").json()
+
+    assert body["model"] == {"name": "tiny", "version": 1, "loaded": True, "reason": None}
+    assert (body["status"], body["samples"], body["window"]) == ("alert", 200, 200)
+    statuses = {f["name"]: f["status"] for f in body["features"]}
+    assert statuses == {name: "alert" if name == shifted else "ok" for name in FEATURE_NAMES}
+    assert all(isinstance(f["psi"], float) for f in body["features"])
+
+
+def test_drift_endpoint_no_reference(client: TestClient, engine: Engine, fake_model: Any) -> None:
+    client.app.state.shadow = _loaded(fake_model)  # type: ignore[attr-defined]
+
+    body = client.get("/api/v1/shadow/drift").json()
+
+    assert (body["status"], body["features"]) == ("no_reference", [])
+
+
+def test_drift_endpoint_when_shadow_off(client: TestClient, engine: Engine) -> None:
+    body = client.get("/api/v1/shadow/drift").json()
+
+    assert body["model"]["loaded"] is False
+    assert (body["status"], body["samples"], body["features"]) == ("no_reference", 0, [])

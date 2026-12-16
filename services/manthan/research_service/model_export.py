@@ -73,6 +73,7 @@ def export_bundle(model: ModelVersion, artifacts_dir: Path) -> Path:
         "train_end": model.train_end.astimezone(UTC).isoformat(),
         "exported_at": datetime.now(UTC).isoformat(),
         "source_artifact_sha256": model.artifact_sha256,
+        "drift_reference": params.get("drift_reference"),
     }
     bundle = artifacts_dir / "export" / f"{model.name}-v{model.version}"
     bundle.mkdir(parents=True, exist_ok=True)

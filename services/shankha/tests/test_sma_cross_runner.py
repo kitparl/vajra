@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import uuid
 from collections.abc import Iterator
@@ -10,7 +11,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from signal_service.alerts import SHADOW_ERROR
+from signal_service.alerts import SHADOW_DRIFT, SHADOW_ERROR
+from signal_service.drift import DriftReport, FeatureDrift
 from signal_service.main import create_app
 from signal_service.settings import HeartbeatSettings, StrategySettings
 from signal_service.shadow_book import ShadowBook
@@ -23,7 +25,7 @@ from vajra_common.db import create_engine_from
 from vajra_common.migrations import run_migrations
 from vajra_common.settings import DatabaseSettings
 from vajra_strategies import Candle, SmaCross
-from vajra_strategies.features import history_needed
+from vajra_strategies.features import FEATURE_NAMES, history_needed
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 1, 1, 12, 5, 30, tzinfo=UTC)
@@ -483,3 +485,102 @@ def test_shadow_decides_on_the_signal_steps_candle_even_if_core_synced_one_more(
     with engine.connect() as conn:
         signal_id = conn.execute(text("select signal_id from signal.signal_log")).scalar()
     assert _shadow_rows(engine) == [("open", signal_id, cross)]
+
+
+# --- drift ---------------------------------------------------------------------------------------
+
+
+def _flat_until(now: datetime) -> list[Candle]:
+    """Closed flat candles up to the minute before `now`, plus the snapshot: no cross, so no shadow decision."""
+    return _candles([5] * 6, now.replace(second=0) - timedelta(minutes=5))
+
+
+def _report(status: str) -> DriftReport:
+    features = [FeatureDrift("ret_15", 0.4, "alert"), FeatureDrift("vol_15", 0.01, "ok")] if status == "alert" else []
+    return DriftReport(status, 60, features)
+
+
+def _tick_at(runner: SmaCrossRunner, times: list[datetime], at: datetime) -> None:
+    times[0] = at
+    runner._core = FakeCore(_flat_until(at))  # type: ignore[assignment]
+    asyncio.run(runner.tick())
+
+
+def _drift_runner(engine: Engine, fake_model: Any, times: list[datetime]) -> SmaCrossRunner:
+    clock = lambda: times[0]  # noqa: E731
+    return _runner(engine, FakeCore([]), book=_book(engine, fake_model(), clock), clock=clock)
+
+
+def test_persistent_drift_alerts_once_per_day(engine: Engine, fake_model: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ShadowBook, "drift", lambda _: _report("alert"))
+    times = [NOW]
+    runner = _drift_runner(engine, fake_model, times)
+
+    for later, alerts in ((timedelta(0), 1), (timedelta(minutes=11), 1), (timedelta(hours=23), 1)):
+        _tick_at(runner, times, NOW + later)
+        assert _alert_codes(engine) == [SHADOW_DRIFT] * alerts
+    _tick_at(runner, times, NOW + timedelta(hours=24, minutes=1))
+
+    assert _alert_codes(engine) == [SHADOW_DRIFT] * 2
+    with engine.connect() as conn:
+        assert conn.execute(text("select severity, message from signal.alert_outbox limit 1")).one() == (
+            "WARN",
+            "shadow drift: ret_15",
+        )
+
+
+def test_drift_checked_at_most_every_ten_minutes(
+    engine: Engine, fake_model: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checks: list[int] = []
+    monkeypatch.setattr(ShadowBook, "drift", lambda _: checks.append(1) or _report("ok"))
+    times = [NOW]
+    runner = _drift_runner(engine, fake_model, times)
+
+    for minutes in (0, 5, 9, 10, 15):
+        _tick_at(runner, times, NOW + timedelta(minutes=minutes))
+
+    assert len(checks) == 2
+
+
+@pytest.mark.parametrize("status", ["ok", "warn", "insufficient_data", "no_reference"])
+def test_drift_below_alert_raises_nothing(
+    engine: Engine, fake_model: Any, monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    monkeypatch.setattr(ShadowBook, "drift", lambda _: _report(status))
+    times = [NOW]
+
+    _tick_at(_drift_runner(engine, fake_model, times), times, NOW)
+
+    assert _alert_codes(engine) == []
+
+
+def test_drift_failure_never_stops_runner(engine: Engine, fake_model: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    def _broken(_: ShadowBook) -> DriftReport:
+        raise RuntimeError("db hiccup")
+
+    monkeypatch.setattr(ShadowBook, "drift", _broken)
+    publisher = FakePublisher()
+    clock = lambda: NOW  # noqa: E731
+    runner = _runner(engine, FakeCore(_live(4, CROSS_UP)), publisher, book=_book(engine, fake_model(), clock))
+
+    asyncio.run(runner.tick())
+
+    assert len(publisher.published) == 1
+    assert _alert_codes(engine) == []
+
+
+def test_book_drift_reads_its_model_versions_stored_features(engine: Engine, fake_model: Any) -> None:
+    reference = {name: {"edges": [0.1 * i for i in range(1, 10)], "expected": [0.1] * 10} for name in FEATURE_NAMES}
+    sql = text(
+        "insert into signal.shadow_decision (id, model_name, model_version, symbol, decision_time, created_at, "
+        "status, features) values (:id, 'tiny', 1, 'BTCUSD', :t, :t, 'closed', cast(:f as jsonb))"
+    )
+    with engine.begin() as conn:
+        for i in range(200):
+            features = {name: 5.0 for name in FEATURE_NAMES}
+            conn.execute(sql, {"id": uuid.uuid4(), "t": NOW - timedelta(minutes=i), "f": json.dumps(features)})
+
+    report = _book(engine, fake_model(drift_reference=reference)).drift()
+
+    assert (report.status, report.samples) == ("alert", 200)

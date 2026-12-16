@@ -1,3 +1,4 @@
+import json
 import random
 import uuid
 from collections.abc import Iterator, Sequence
@@ -347,3 +348,24 @@ def test_retire_ignores_closed_rows(engine: Engine) -> None:
 
     assert changed == 0
     assert _statuses(engine) == {1: "closed"}
+
+
+def _seed_features(engine: Engine, minute: int, version: int, features: dict[str, float] | None) -> None:
+    sql = text(
+        "insert into signal.shadow_decision (id, model_name, model_version, symbol, decision_time, created_at, "
+        "status, features) values (:id, 'tiny', :v, 'BTCUSD', :t, :t, 'closed', cast(:f as jsonb))"
+    )
+    params = {"id": uuid.uuid4(), "v": version, "t": T0 + timedelta(minutes=minute), "f": json.dumps(features)}
+    with engine.begin() as conn:
+        conn.execute(sql, params | {"f": None if features is None else params["f"]})
+
+
+def test_recent_features_newest_first_skips_null_features_and_other_versions(engine: Engine) -> None:
+    _seed_features(engine, 0, 1, {"a": 0.0})
+    _seed_features(engine, 1, 1, None)
+    _seed_features(engine, 2, 2, {"a": 2.0})
+    _seed_features(engine, 3, 1, {"a": 3.0})
+    _seed_features(engine, 4, 1, {"a": 4.0})
+
+    assert ShadowStore(engine).recent_features("tiny", 1, 2) == [{"a": 4.0}, {"a": 3.0}]
+    assert ShadowStore(engine).recent_features("tiny", 1, 10) == [{"a": 4.0}, {"a": 3.0}, {"a": 0.0}]

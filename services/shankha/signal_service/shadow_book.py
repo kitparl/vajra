@@ -17,6 +17,7 @@ from vajra_strategies import Candle, SmaCross
 from vajra_strategies.features import entry_features, history_needed
 from vajra_strategies.fills import entry_price, exit_price, trade_pnl
 
+from signal_service.drift import DRIFT_WINDOW, DriftReport, drift_report
 from signal_service.shadow_model import ShadowModel
 
 OPEN = "open"
@@ -167,6 +168,16 @@ class ShadowStore:
             "all": _group(*totals),
         }
 
+    def recent_features(self, model_name: str, model_version: int, limit: int) -> list[dict[str, float]]:
+        """Stored features of one model version's newest decisions; rows without features are skipped."""
+        sql = text(
+            "select features from signal.shadow_decision "
+            "where model_name = :n and model_version = :v and features is not null "
+            "order by decision_time desc, created_at desc limit :limit"
+        )
+        with self._engine.connect() as conn:
+            return [row[0] for row in conn.execute(sql, {"n": model_name, "v": model_version, "limit": limit})]
+
     def decisions(self, limit: int) -> list[dict[str, Any]]:
         """Newest first, across every model version."""
         sql = text(
@@ -193,6 +204,11 @@ class ShadowBook:
         self._symbol = symbol
         self._clock = clock
         self._checked: tuple[UUID, datetime] | None = None  # (open row, newest candle already checked for SELL)
+
+    def drift(self) -> DriftReport:
+        """Drift of this model version's newest stored features against its training reference. Read-only."""
+        rows = self._store.recent_features(self._model.name, self._model.version, DRIFT_WINDOW)
+        return drift_report(self._model.drift_reference, rows)
 
     def history_start(self) -> datetime | None:
         """Oldest candle open time the open decision still needs; None when the book is flat."""

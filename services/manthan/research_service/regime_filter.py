@@ -21,6 +21,7 @@ from vajra_strategies.features import FEATURE_NAMES, entry_features, history_nee
 
 from research_service.backtest_store import plain
 from research_service.backtester import BacktestResult, NotEnoughCandles, Trade, run_backtest
+from research_service.drift_reference import build_reference
 
 MIN_TRAIN_SAMPLES = 100
 MIN_TEST_WINDOW = timedelta(days=1)  # a final partial test window shorter than this is dropped
@@ -94,6 +95,7 @@ class ExperimentResult:
     reason: str | None
     metrics: dict[str, Any] = field(default_factory=dict)
     final_model: HistGradientBoostingClassifier | None = None
+    drift_reference: dict[str, Any] | None = None
 
 
 def _baseline(candles: Sequence[Candle], params: RegimeFilterParams) -> BacktestResult:
@@ -353,5 +355,7 @@ def run_experiment(
             "skipped": final_skipped,
         },
     }
-    final_model = None if final_skipped else _fit(final_train, params)
-    return ExperimentResult("ok", None, metrics, final_model)
+    if final_skipped:
+        return ExperimentResult("ok", None, metrics)
+    reference = build_reference([s.features for s in final_train], FEATURE_NAMES)
+    return ExperimentResult("ok", None, metrics, _fit(final_train, params), reference)

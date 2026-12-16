@@ -346,6 +346,24 @@ def test_experiment_ok_learns_and_reports_out_of_sample() -> None:
     assert D(metrics["filtered"]["net_pnl"]) > D(metrics["baseline"]["net_pnl"])
 
 
+def test_run_experiment_result_carries_reference_for_every_feature() -> None:
+    candles = _blocks(3 * 1440)
+
+    result = run_experiment(candles, _params(), T0, T0 + 3 * DAY)
+
+    assert result.drift_reference is not None
+    assert list(result.drift_reference) == list(FEATURE_NAMES)
+
+
+def test_no_final_model_gives_no_reference() -> None:
+    candles = _blocks(4 * 1440, skip=range(3 * 1440 + 660, 4 * 1440))
+
+    result = run_experiment(candles, _params(), T0, T0 + 4 * DAY)
+
+    assert result.final_model is None
+    assert result.drift_reference is None
+
+
 def test_deterministic_with_fixed_random_state() -> None:
     candles = _blocks(3 * 1440)
 

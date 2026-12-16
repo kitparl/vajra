@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 from testcontainers.community.postgres import PostgresContainer
@@ -80,6 +81,7 @@ class FakeShadowModel:
     fee_rate: Decimal = Decimal("0.0005")
     slippage_bps: Decimal = Decimal("2")
     contract_value: Decimal = Decimal("0.001")
+    drift_reference: dict[str, Any] | None = None
 
     def probability(self, features: dict[str, float]) -> float:
         if self.fail:

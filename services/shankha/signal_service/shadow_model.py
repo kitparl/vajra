@@ -9,6 +9,8 @@ import numpy as np
 import skops.io as sio
 from vajra_strategies.features import FEATURE_NAMES
 
+from signal_service.drift import BINS
+
 MANIFEST_FILE = "manifest.json"
 MODEL_FILE = "model.skops"
 
@@ -38,6 +40,7 @@ class ShadowModel:
     slippage_bps: Decimal
     contract_value: Decimal
     _model: Any
+    drift_reference: dict[str, Any] | None = None
 
     def probability(self, features: dict[str, float]) -> float:
         row = np.array([[features[name] for name in self.features]], dtype=float)
@@ -74,10 +77,37 @@ def _check_settings(manifest: dict[str, Any], fast: int, slow: int, symbol: str)
         raise BundleRejected("features do not match FEATURE_NAMES")
 
 
+def _floats(value: Any, count: int) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) == count
+        and all(isinstance(v, int | float) and not isinstance(v, bool) for v in value)
+    )
+
+
+def _drift_reference(manifest: dict[str, Any]) -> dict[str, Any] | None:
+    """Optional (models exported before drift monitoring have none); when present it must cover every feature."""
+    reference = manifest.get("drift_reference")
+    if reference is None:
+        return None
+    valid = (
+        isinstance(reference, dict)
+        and set(reference) == set(FEATURE_NAMES)
+        and all(
+            isinstance(bins, dict) and _floats(bins.get("edges"), BINS - 1) and _floats(bins.get("expected"), BINS)
+            for bins in reference.values()
+        )
+    )
+    if not valid:
+        raise BundleRejected("drift_reference malformed")
+    return reference
+
+
 def load_bundle(directory: Path, fast: int, slow: int, symbol: str) -> ShadowModel:
     manifest = _read_manifest(directory)
     payload = _verified_model_bytes(directory, manifest)
     _check_settings(manifest, fast, slow, symbol)
+    drift_reference = _drift_reference(manifest)
     try:
         model = sio.loads(payload, trusted=TRUSTED_TYPES)
         return ShadowModel(
@@ -89,6 +119,7 @@ def load_bundle(directory: Path, fast: int, slow: int, symbol: str) -> ShadowMod
             slippage_bps=Decimal(manifest["slippage_bps"]),
             contract_value=Decimal(manifest["contract_value"]),
             _model=model,
+            drift_reference=drift_reference,
         )
     except Exception as exc:
         raise BundleRejected(f"model failed to load: {exc}") from exc

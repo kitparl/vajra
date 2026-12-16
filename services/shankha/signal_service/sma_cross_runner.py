@@ -9,9 +9,10 @@ from vajra_common.core_client import CoreClient, CoreUnavailable
 from vajra_strategies import Candle, SmaCross
 from vajra_strategies.features import history_needed
 
-from signal_service.alerts import SHADOW_DRIFT, SHADOW_ERROR, WARN
+from signal_service.alerts import PAPER_FILTER_ERROR, SHADOW_DRIFT, SHADOW_ERROR, WARN
 from signal_service.drift import ALERT
 from signal_service.outbox import MAX_SIGNAL_AGE, Publisher, publish_if_fresh, republish_pending
+from signal_service.paper_filter import PaperDecision, PaperState, evaluate
 from signal_service.settings import StrategySettings
 from signal_service.shadow_book import ShadowBook
 from signal_service.signal_log import SignalLog, SignalRow
@@ -45,6 +46,7 @@ class SmaCrossRunner:
         trading_mode: str,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         book: ShadowBook | None = None,
+        paper: PaperState | None = None,
     ) -> None:
         self._log = signal_log
         self._publisher = publisher
@@ -54,6 +56,8 @@ class SmaCrossRunner:
         self._venue = trading_mode
         self._clock = clock
         self._book = book
+        self._paper = paper if trading_mode == "PAPER" and paper and paper.enabled else None
+        self._last_paper_alert: datetime | None = None
         self._last_shadow_alert: datetime | None = None
         self._last_drift_check: datetime | None = None
         self._last_drift_alert: datetime | None = None
@@ -95,7 +99,18 @@ class SmaCrossRunner:
             size=self._settings.sma_size,
             generated_at=now,
             candle_time=last.open_time,
+            paper_only=self._paper is not None,
         )
+        if self._paper is not None and side == "BUY":
+            try:
+                if not await self._paper_entry(row, last.open_time, now, self._paper):
+                    return
+            except Exception:
+                log.exception("paper audit failed, skipping BUY")
+                self._paper_warning(now, "paper audit failed")
+                return
+            await publish_if_fresh(self._log, self._publisher, row, self._clock)
+            return
         try:
             self._log.insert(row)
         except IntegrityError as error:
@@ -104,6 +119,38 @@ class SmaCrossRunner:
             log.info("signal for candle %s already exists, not publishing again", last.open_time)
             return
         await publish_if_fresh(self._log, self._publisher, row, self._clock)
+
+    async def _paper_entry(self, row: SignalRow, candle: datetime, now: datetime, state: PaperState) -> bool:
+        if self._log.paper.exists(row.strategy, row.symbol, candle):
+            return False
+        if state.model is None:
+            decision = PaperDecision("error", state.reason or "paper model unavailable")
+        else:
+            start = now - (history_needed(self._strategy.slow) + EXTRA_CANDLES) * CANDLE_LENGTH
+            try:
+                candles = await asyncio.to_thread(self._core.candles, row.symbol, start, now)
+                closed = [c for c in _closed(candles, now) if c.open_time <= candle]
+                if not closed or closed[-1].open_time != candle:
+                    decision = PaperDecision("error", "decision candle missing from feature history")
+                else:
+                    decision = evaluate(state.model, self._strategy, closed)
+            except Exception as error:
+                log.exception("paper feature read failed")
+                decision = PaperDecision("error", f"feature read failed: {type(error).__name__}")
+        if not self._log.paper.record(row, state, decision):
+            return False
+        if decision.reason:
+            self._paper_warning(now, decision.reason)
+        return decision.verdict == "allow"
+
+    def _paper_warning(self, now: datetime, reason: str) -> None:
+        if self._last_paper_alert and now - self._last_paper_alert < timedelta(minutes=10):
+            return
+        try:
+            self._log.alerts.insert(now, PAPER_FILTER_ERROR, WARN, f"paper BUY skipped: {reason}"[:500])
+            self._last_paper_alert = now
+        except Exception:
+            log.exception("could not store PAPER_FILTER_ERROR alert")
 
     def _shadow_start(self, now: datetime) -> datetime:
         """Feature history, and after a restart the candles since the open decision (max 24 h)."""

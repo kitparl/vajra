@@ -16,4 +16,5 @@ message SignalGenerated {
   string order_type = 5; // "MARKET"
   int64 size = 6;        // contracts
   google.protobuf.Timestamp generated_at = 7;
+  bool paper_only = 8; // Refuse outside PAPER, including on replay after a mode change.
 }

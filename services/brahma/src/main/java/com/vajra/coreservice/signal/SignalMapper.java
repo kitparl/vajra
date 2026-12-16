@@ -25,7 +25,7 @@ class SignalMapper {
     static final Duration MAX_FUTURE_SKEW = Duration.ofSeconds(30);
 
     /** The order intent plus the time the signal was generated, for the staleness check. */
-    record MappedSignal(OrderIntent intent, Instant generatedAt) {}
+    record MappedSignal(OrderIntent intent, Instant generatedAt, boolean paperOnly) {}
 
     private final Clock clock;
 
@@ -45,7 +45,7 @@ class SignalMapper {
         Instant generatedAt = parseGeneratedAt(signal);
         OrderIntent intent = new OrderIntent(KEY_PREFIX + signalId, signal.getSymbol(), parseSide(signal.getSide()),
                 OrderType.MARKET, signal.getSize(), null, TimeInForce.IOC, false, OrderSource.SIGNAL, signalId);
-        return new MappedSignal(intent, generatedAt);
+        return new MappedSignal(intent, generatedAt, signal.getPaperOnly());
     }
 
     private Instant parseGeneratedAt(SignalGenerated signal) {

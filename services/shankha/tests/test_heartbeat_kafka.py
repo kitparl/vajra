@@ -1,16 +1,19 @@
 import asyncio
 import socket
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from aiokafka import AIOKafkaConsumer
 from aiokafka.admin import AIOKafkaAdminClient, NewTopic
 from google.protobuf.any_pb2 import Any
 from signal_service.heartbeat import Heartbeat
+from signal_service.outbox import republish_pending
 from signal_service.publisher import TOPIC, SignalPublisher
 from signal_service.settings import HeartbeatSettings
-from signal_service.signal_log import SignalLog
+from signal_service.signal_log import SignalLog, SignalRow
 from sqlalchemy import text
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import LogMessageWaitStrategy
@@ -103,6 +106,7 @@ def test_tick_publishes_envelope_to_signal_generated(kafka_bootstrap: str, setti
     assert key == b"BTCUSD"
     assert envelope.event_type == "signal.generated"
     assert envelope.producer == "signal-service"
+    assert not event.paper_only
     assert event.signal_id == str(signal_id)
     assert published
     engine.dispose()
@@ -132,3 +136,35 @@ def test_tick_logs_signal_while_kafka_unreachable_then_publishes_later(
         published = [r[0] for r in conn.execute(text("select published_at is not null from signal.signal_log"))]
     assert published == [True, True]
     engine.dispose()
+
+
+def test_pending_paper_row_keeps_restriction_on_kafka(kafka_bootstrap: str, settings: DatabaseSettings) -> None:
+    run_migrations(SERVICE_ROOT / "alembic.ini", settings)
+    engine = create_engine_from(settings)
+    log = SignalLog(engine)
+    now = datetime.now(UTC)
+    row = SignalRow(uuid4(), "sma_cross", "BTCUSD", "BUY", "MARKET", 1, now, now, paper_only=True)
+    log.insert(row)
+
+    async def replay() -> SignalGenerated:
+        publisher = SignalPublisher(kafka_bootstrap)
+        consumer = AIOKafkaConsumer(TOPIC, bootstrap_servers=kafka_bootstrap, auto_offset_reset="earliest")
+        await consumer.start()
+        try:
+            await republish_pending(log, publisher)
+            async with asyncio.timeout(30):
+                while True:
+                    event = SignalGenerated()
+                    message = await consumer.getone()
+                    assert EventEnvelope.FromString(message.value).payload.Unpack(event)
+                    if event.signal_id == str(row.signal_id):
+                        return event
+        finally:
+            await publisher.stop()
+            await consumer.stop()
+
+    try:
+        assert asyncio.run(replay()).paper_only
+        assert not log.unpublished(10)
+    finally:
+        engine.dispose()

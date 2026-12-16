@@ -89,6 +89,7 @@ def engine(settings: DatabaseSettings) -> Iterator[Engine]:
     run_migrations(SERVICE_ROOT / "alembic.ini", settings)
     eng = create_engine_from(settings)
     with eng.begin() as conn:
+        conn.execute(text("delete from signal.paper_decision"))
         conn.execute(text("delete from signal.signal_log"))
         conn.execute(text("delete from signal.shadow_decision"))
         conn.execute(text("delete from signal.alert_outbox"))
@@ -103,6 +104,7 @@ def _runner(
     mode: str = "PAPER",
     book: ShadowBook | None = None,
     clock: Any = lambda: NOW,
+    paper: Any = None,
 ) -> SmaCrossRunner:
     return SmaCrossRunner(
         SignalLog(engine),
@@ -113,6 +115,7 @@ def _runner(
         mode,
         clock=clock,
         book=book,
+        paper=paper,
     )
 
 
@@ -584,3 +587,112 @@ def test_book_drift_reads_its_model_versions_stored_features(engine: Engine, fak
     report = _book(engine, fake_model(drift_reference=reference)).drift()
 
     assert (report.status, report.samples) == ("alert", 200)
+
+
+def _paper(model: Any) -> Any:
+    from signal_service.paper_filter import PaperState
+
+    return PaperState(enabled=True, model=model, pin="a" * 64, reason=None if model else "missing")
+
+
+def _verdicts(engine: Engine) -> list[Any]:
+    with engine.connect() as conn:
+        return list(conn.execute(text("select * from signal.paper_decision order by decision_time")).mappings())
+
+
+@pytest.mark.parametrize("p,verdict", [(0.5, "allow"), (0.49, "block"), (float("nan"), "error"), (1.1, "error")])
+def test_paper_verdict_once_even_after_restart(engine: Engine, fake_model: Any, p: float, verdict: str) -> None:
+    core = FakeCore(_live(4, LONG_CROSS_UP))
+    publisher = FakePublisher()
+    asyncio.run(_runner(engine, core, publisher, paper=_paper(fake_model(p=p))).tick())
+    asyncio.run(_runner(engine, core, publisher, paper=_paper(fake_model(version=2))).tick())
+    (decision,) = _verdicts(engine)
+    assert decision["verdict"] == verdict
+    assert decision["model_version"] == 1
+    assert decision["threshold"] == 0.5
+    if verdict == "allow":
+        assert publisher.published == [decision["signal_id"]]
+        with engine.connect() as conn:
+            assert conn.execute(text("select paper_only from signal.signal_log")).scalar_one()
+    else:
+        assert not publisher.published and not _rows(engine) and decision["signal_id"] is None
+    assert _alert_codes(engine) == (["PAPER_FILTER_ERROR"] if verdict == "error" else [])
+
+
+@pytest.mark.parametrize("failure", ["load", "history", "short", "inference", "misaligned"])
+def test_paper_fails_closed_with_audit(engine: Engine, fake_model: Any, failure: str) -> None:
+    candles = _live(4, CROSS_UP if failure == "short" else LONG_CROSS_UP)
+    core = FakeCore(candles, wide_down=timedelta(minutes=12) if failure == "history" else None)
+    if failure == "misaligned":
+        core = _SteppingCore(candles, _live(3, LONG_CROSS_UP))
+    state = _paper(None if failure == "load" else fake_model(fail=failure == "inference"))
+    asyncio.run(_runner(engine, core, paper=state).tick())
+    assert not _rows(engine)
+    (decision,) = _verdicts(engine)
+    assert decision["verdict"] == ("no_features" if failure == "short" else "error")
+    assert decision["reason"]
+    assert _alert_codes(engine) == ["PAPER_FILTER_ERROR"]
+
+
+def test_paper_sell_never_fetches_features_even_when_model_missing(engine: Engine) -> None:
+    core = FakeCore(_live(4, [5, 5, 5, 6, 3]), position=1)
+    asyncio.run(_runner(engine, core, paper=_paper(None)).tick())
+    assert len(core.ranges) == 1
+    assert _rows(engine)[0][2] == "SELL"
+    with engine.connect() as conn:
+        assert conn.execute(text("select paper_only from signal.signal_log")).scalar_one()
+    assert not _verdicts(engine)
+
+
+def test_paper_block_does_not_suppress_shadow_or_look_ahead(engine: Engine, fake_model: Any) -> None:
+    core = _SteppingCore(_live(4, LONG_CROSS_UP), _live(5, [*LONG_CROSS_UP, 500]))
+    runner = _runner(
+        engine,
+        core,
+        book=_book(engine, fake_model()),
+        paper=_paper(fake_model(p=0.2)),
+        clock=lambda: NOW + timedelta(minutes=1),
+    )
+    asyncio.run(runner.tick())
+    (decision,) = _verdicts(engine)
+    assert decision["features"]["ret_15"] == pytest.approx(0.039220713)
+    assert _shadow_rows(engine) == [("open", None, decision["decision_time"])]
+
+
+def test_paper_retry_keeps_flag_and_signal_id(engine: Engine, fake_model: Any) -> None:
+    class Offline(FakePublisher):
+        async def publish(self, row: SignalRow) -> None:
+            raise RuntimeError("down")
+
+    core = FakeCore(_live(4, LONG_CROSS_UP))
+    asyncio.run(_runner(engine, core, Offline(), paper=_paper(fake_model())).tick())
+    (pending,) = SignalLog(engine).unpublished(10)
+    assert pending.paper_only
+    publisher = FakePublisher()
+    asyncio.run(_runner(engine, core, publisher, mode="DELTA_TESTNET").tick())
+    assert publisher.published == [pending.signal_id]
+
+
+def test_paper_signal_write_failure_rolls_back_decision(engine: Engine, fake_model: Any) -> None:
+    core = FakeCore(_live(4, LONG_CROSS_UP))
+    publisher = FakePublisher()
+    with engine.begin() as conn:
+        conn.execute(text("alter table signal.signal_log add constraint test_failure check (not paper_only)"))
+    try:
+        asyncio.run(_runner(engine, core, publisher, paper=_paper(fake_model())).tick())
+        assert not _verdicts(engine) and not _rows(engine) and not publisher.published
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("alter table signal.signal_log drop constraint test_failure"))
+
+
+def test_paper_alert_throttled_but_all_failures_audited(engine: Engine) -> None:
+    core = FakeCore([])
+    now = NOW
+    runner = _runner(engine, core, paper=_paper(None), clock=lambda: now)
+    for offset in (0, 3, 10):
+        now = NOW + timedelta(minutes=offset)
+        core.candle_rows = _live(4 + offset, LONG_CROSS_UP)
+        asyncio.run(runner.tick())
+    assert len(_verdicts(engine)) == 3
+    assert _alert_codes(engine) == ["PAPER_FILTER_ERROR"] * 2

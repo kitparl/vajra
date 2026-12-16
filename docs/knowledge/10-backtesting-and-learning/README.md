@@ -12,6 +12,7 @@
 | `05-shadow-mode.md` | Shadow mode: model bagal wali seat par, ALLOW/BLOCK ka hisaab, Shadow panel, export aur jaanch |
 | `06-promotion-gate.md` | Promotion gate: checklist, manual promote, shadow se paper |
 | `07-drift-monitoring.md` | Drift: kya aaj ka data training jaisa hai? PSI, ok/warn/alert, sirf chetavni |
+| `08-paper-regime-filter.md` | Promoted model kab BUY rokta hai, SELL aur audit kaise chalte hain |
 
 ## Ek line me saar
 **Seekhna offline hota hai, live trading me sirf freeze kiya hua model chalta hai.** Model khud ko production me edit nahi karta.

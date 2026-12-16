@@ -2,9 +2,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Engine, text
+from sqlalchemy import Connection, Engine, text
 
 from signal_service.alerts import SIGNAL_EXPIRED, WARN, AlertOutbox, insert_alert
+from signal_service.paper_store import PaperStore
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,16 @@ class SignalRow:
     size: int
     generated_at: datetime
     candle_time: datetime | None = None
+    paper_only: bool = False
+
+    def insert_into(self, conn: Connection) -> None:
+        sql = text(
+            "insert into signal.signal_log "
+            "(signal_id, strategy, symbol, side, order_type, size, generated_at, candle_time, paper_only) "
+            "values (:signal_id, :strategy, :symbol, :side, :order_type, :size, :generated_at, "
+            ":candle_time, :paper_only)"
+        )
+        conn.execute(sql, vars(self))
 
 
 class SignalLog:
@@ -25,6 +36,7 @@ class SignalLog:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
         self.alerts = AlertOutbox(engine)
+        self.paper = PaperStore(engine)
 
     def last_side(self, strategy: str) -> str | None:
         sql = text("select side from signal.signal_log where strategy = :s order by generated_at desc limit 1")
@@ -32,17 +44,12 @@ class SignalLog:
             return conn.execute(sql, {"s": strategy}).scalar()
 
     def insert(self, signal: SignalRow) -> None:
-        sql = text(
-            "insert into signal.signal_log "
-            "(signal_id, strategy, symbol, side, order_type, size, generated_at, candle_time) "
-            "values (:signal_id, :strategy, :symbol, :side, :order_type, :size, :generated_at, :candle_time)"
-        )
         with self._engine.begin() as conn:
-            conn.execute(sql, vars(signal))
+            signal.insert_into(conn)
 
     def unpublished(self, limit: int) -> list[SignalRow]:
         sql = text(
-            "select signal_id, strategy, symbol, side, order_type, size, generated_at, candle_time "
+            "select signal_id, strategy, symbol, side, order_type, size, generated_at, candle_time, paper_only "
             "from signal.signal_log "
             "where published_at is null and expired_at is null order by generated_at limit :limit"
         )

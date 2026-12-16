@@ -10,6 +10,8 @@ import json
 import logging
 import subprocess
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -314,15 +316,28 @@ class ModelRegistry:
             ).one_or_none()
         return None if row is None else _model(row)
 
-    def set_status(self, model_id: uuid.UUID, status: str) -> ModelVersion:
-        """Set the registry status (the schema's CHECK rejects unknown values). Raises LookupError if unknown."""
+    @contextmanager
+    def export_lock(self, model_id: uuid.UUID) -> Iterator[None]:
+        """Serialize bundle replacement and manifest reads across exporting processes."""
+        with self._engine.begin() as conn:
+            conn.execute(
+                text("select pg_advisory_xact_lock(:namespace, hashtext(:model))"),
+                {"namespace": LOCK_NAMESPACE, "model": str(model_id)},
+            )
+            yield
+
+    def mark_shadow(self, model_id: uuid.UUID) -> ModelVersion:
+        """A concurrent promotion must never be undone by a slow shadow export."""
         with self._engine.begin() as conn:
             row = conn.execute(
-                text(f"update research.model_version set status = :status where id = :id returning {_MODEL_COLUMNS}"),
-                {"id": model_id, "status": status},
+                text(
+                    f"update research.model_version set status = :status where id = :id "
+                    f"and status in (:candidate, :status) returning {_MODEL_COLUMNS}"
+                ),
+                {"id": model_id, "status": STATUS_SHADOW, "candidate": STATUS_CANDIDATE},
             ).one_or_none()
         if row is None:
-            raise LookupError(f"model not found: {model_id}")
+            raise InvalidTransition("model is no longer exportable to shadow")
         return _model(row)
 
     def promote_to_paper(self, model_id: uuid.UUID, report: GateReport) -> ModelVersion:

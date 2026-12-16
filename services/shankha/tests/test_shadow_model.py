@@ -146,3 +146,43 @@ def test_load_bundle_rejects_malformed_drift_reference(tmp_path: Path, reference
 
     with pytest.raises(BundleRejected, match="drift_reference malformed"):
         load_bundle(tmp_path, FAST, SLOW, SYMBOL)
+
+
+def _paper_bundle(directory: Path) -> str:
+    _build_bundle(directory)
+    path = directory / "manifest.json"
+    manifest = json.loads(path.read_bytes())
+    manifest.update(name="sma_regime_filter", model_id="248e7ea0-043e-4461-ae31-b789c35a12ba", status="paper")
+    path.write_text(json.dumps(manifest))
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_paper_pin_covers_threshold_and_exact_manifest_bytes(tmp_path: Path) -> None:
+    pin = _paper_bundle(tmp_path)
+    assert load_bundle(tmp_path, FAST, SLOW, SYMBOL, paper_pin=pin).threshold == 0.55
+    path = tmp_path / "manifest.json"
+    path.write_text(path.read_text().replace("0.55", "0.01"))
+    for invalid in (pin, ""):
+        with pytest.raises(BundleRejected, match="sha256"):
+            load_bundle(tmp_path, FAST, SLOW, SYMBOL, paper_pin=invalid)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("status", "shadow"),
+        ("model_id", "bad"),
+        ("name", "other"),
+        ("version", True),
+        ("version", 0),
+        ("threshold", float("nan")),
+        ("threshold", 1.1),
+        ("threshold", False),
+    ],
+)
+def test_paper_rejects_invalid_pinned_metadata(tmp_path: Path, field: str, value: object) -> None:
+    _paper_bundle(tmp_path)
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(json.loads(path.read_bytes()) | {field: value}))
+    with pytest.raises(BundleRejected):
+        load_bundle(tmp_path, FAST, SLOW, SYMBOL, paper_pin=hashlib.sha256(path.read_bytes()).hexdigest())

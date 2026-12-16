@@ -4,6 +4,8 @@ import com.vajra.coreservice.api.ApiException;
 import com.vajra.coreservice.oms.Order;
 import com.vajra.coreservice.oms.OrderService;
 import com.vajra.coreservice.oms.PlaceOrderResult;
+import com.vajra.coreservice.oms.TradingMode;
+import com.vajra.coreservice.oms.TradingProperties;
 import java.time.Clock;
 import java.time.Duration;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -30,12 +32,15 @@ class SignalListener {
     private final OrderService orders;
     private final SignalProperties properties;
     private final Clock clock;
+    private final TradingProperties trading;
 
-    SignalListener(SignalMapper mapper, OrderService orders, SignalProperties properties, Clock clock) {
+    SignalListener(SignalMapper mapper, OrderService orders, SignalProperties properties, Clock clock,
+            TradingProperties trading) {
         this.mapper = mapper;
         this.orders = orders;
         this.properties = properties;
         this.clock = clock;
+        this.trading = trading;
     }
 
     @KafkaListener(topics = TOPIC, autoStartup = "${vajra.signals.enabled:true}")
@@ -49,6 +54,13 @@ class SignalListener {
                 if (result.created()) {
                     log.warn("Stale signal {} rejected: age {} exceeds max {} (offset {})", signal.intent().signalId(),
                             age, properties.maxAge(), record.offset());
+                } else {
+                    logPlaced(record, result);
+                }
+            } else if (signal.paperOnly() && trading.mode() != TradingMode.PAPER) {
+                PlaceOrderResult result = orders.rejectWithoutRisk(signal.intent(), "PAPER_ONLY_SIGNAL");
+                if (result.created()) {
+                    log.warn("Paper-only signal {} rejected in {}", signal.intent().signalId(), trading.mode());
                 } else {
                     logPlaced(record, result);
                 }

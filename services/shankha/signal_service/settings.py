@@ -38,3 +38,9 @@ class ShadowSettings(BaseSettings):
 
     shadow_model: Literal["enabled", "disabled"] = "disabled"
     shadow_model_dir: Path = Path("/models/shadow")
+
+
+class PaperSettings(BaseSettings):
+    paper_model: Literal["enabled", "disabled"] = "disabled"
+    paper_model_dir: Path = Path("/models/paper")
+    paper_model_manifest_sha256: str = ""

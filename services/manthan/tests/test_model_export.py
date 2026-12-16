@@ -144,3 +144,86 @@ def test_export_of_model_without_reference_writes_null(client: TestClient, migra
     manifest = client.post(f"/api/v1/models/{model['id']}/export").json()["manifest"]
 
     assert manifest["drift_reference"] is None
+
+
+def test_paper_export_requires_promotion_and_pins_exact_bytes(client: TestClient, migrated: DatabaseSettings) -> None:
+    model = _register(client)
+    url = f"/api/v1/models/{model['id']}"
+    assert client.post(f"{url}/export-paper").status_code == 409
+    shadow = Path(client.post(f"{url}/export").json()["bundle_path"])
+    assert client.post(f"{url}/export-paper").status_code == 409
+    with create_engine_from(migrated).begin() as conn:
+        conn.execute(text("update research.model_version set status = 'paper' where id = :i"), {"i": model["id"]})
+    for _ in range(2):
+        body = client.post(f"{url}/export-paper").json()
+        bundle = Path(body["bundle_path"])
+        assert bundle != shadow
+        raw = (bundle / "manifest.json").read_bytes()
+        assert body["manifest_sha256"] == hashlib.sha256(raw).hexdigest()
+        assert json.loads(raw) == body["manifest"]
+        assert body["manifest"]["model_id"] == model["id"]
+        assert body["manifest"]["status"] == "paper"
+        assert body["manifest"]["model_sha256"] == hashlib.sha256((bundle / "model.skops").read_bytes()).hexdigest()
+    assert client.post(f"{url}/export").status_code == 409
+    assert client.get(url).json()["status"] == "paper"
+    Path(model["artifact_path"]).write_bytes(b"bad artifact")
+    assert client.post(f"{url}/export-paper").status_code == 409
+    assert client.post("/api/v1/models/00000000-0000-0000-0000-000000000000/export-paper").status_code == 404
+
+
+def test_shadow_export_cannot_undo_concurrent_promotion(
+    client: TestClient, migrated: DatabaseSettings, monkeypatch: Any
+) -> None:
+    from research_service import experiment_api
+
+    model = _register(client)
+    url = f"/api/v1/models/{model['id']}"
+    assert client.post(f"{url}/export").status_code == 200
+    original = experiment_api.export_bundle
+
+    def promote_during_export(*args: Any) -> Path:
+        with create_engine_from(migrated).begin() as conn:
+            conn.execute(text("update research.model_version set status = 'paper' where id = :i"), {"i": model["id"]})
+        return original(*args)
+
+    monkeypatch.setattr(experiment_api, "export_bundle", promote_during_export)
+    assert client.post(f"{url}/export").status_code == 409
+    assert client.get(url).json()["status"] == "paper"
+
+
+def test_concurrent_paper_exports_return_consistent_bundles(
+    client: TestClient, migrated: DatabaseSettings, monkeypatch: Any
+) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from research_service import model_export
+
+    model = _register(client)
+    with create_engine_from(migrated).begin() as conn:
+        conn.execute(text("update research.model_version set status = 'paper' where id = :i"), {"i": model["id"]})
+    first = threading.Event()
+    overlap = threading.Event()
+    write = model_export._write_atomic
+
+    def slow_write(path: Path, data: bytes) -> None:
+        if path.name == "model.skops":
+            if first.is_set():
+                overlap.set()
+            else:
+                first.set()
+                assert not overlap.wait(timeout=1), "second writer entered while first bundle was incomplete"
+        write(path, data)
+
+    monkeypatch.setattr(model_export, "_write_atomic", slow_write)
+    url = f"/api/v1/models/{model['id']}/export-paper"
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        a = executor.submit(client.post, url)
+        assert first.wait(timeout=10)
+        b = executor.submit(client.post, url)
+        for request in (a, b):
+            response = request.result()
+            assert response.status_code == 200
+            result = response.json()
+            raw = json.dumps(result["manifest"], indent=2).encode()
+            assert result["manifest_sha256"] == hashlib.sha256(raw).hexdigest()

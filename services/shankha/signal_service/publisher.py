@@ -52,6 +52,7 @@ class SignalPublisher:
             side=row.side,
             order_type=row.order_type,
             size=row.size,
+            paper_only=row.paper_only,
         )
         event.generated_at.FromDatetime(row.generated_at)
         await self._send(TOPIC, event, row.symbol)

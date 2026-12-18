@@ -273,3 +273,49 @@ export interface ShadowDecision {
   exit_price: string | null;
   net_pnl: string | null;
 }
+
+export type DriftStatus = 'no_reference' | 'insufficient_data' | 'ok' | 'warn' | 'alert';
+
+export interface FeatureDrift {
+  name: string;
+  psi: number;
+  status: 'ok' | 'warn' | 'alert';
+}
+
+/** signal-service drift of the shadow model's live features against its training reference (monitoring only). */
+export interface DriftReport {
+  model: { name: string | null; version: number | null; loaded: boolean; reason: string | null };
+  status: DriftStatus;
+  samples: number;
+  window: number;
+  features: FeatureDrift[];
+}
+
+/** The deployed paper regime filter; counts cover the configured pin only. */
+export interface PaperSummary {
+  enabled: boolean;
+  model: {
+    loaded: boolean;
+    name: string | null;
+    version: number | null;
+    threshold: number | null;
+    manifest_sha256: string | null;
+    reason: string | null;
+  };
+  counts: { allow: number; block: number; no_features: number; error: number };
+}
+
+export interface PaperDecision {
+  strategy: string;
+  symbol: string;
+  decision_time: string;
+  created_at: string;
+  manifest_sha256: string;
+  model_name: string;
+  model_version: number;
+  probability: number | null;
+  threshold: number;
+  verdict: 'allow' | 'block' | 'no_features' | 'error';
+  reason: string | null;
+  signal_id: string | null;
+}

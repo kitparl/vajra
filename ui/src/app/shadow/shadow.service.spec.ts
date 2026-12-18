@@ -23,4 +23,24 @@ describe('ShadowService', () => {
     expect(service.unavailable()).toBe(false);
     expect(service.summary()?.enabled).toBe(true);
   });
+
+  it('paper failure does not mark shadow or drift unavailable', async () => {
+    const api = {
+      shadowSummary: vi.fn(async () => ({ enabled: true }) as never),
+      shadowDecisions: vi.fn(async () => []),
+      shadowDrift: vi.fn(async () => ({ status: 'ok' }) as never),
+      paperSummary: vi.fn(async () => {
+        throw new Error('404');
+      }),
+      paperDecisions: vi.fn(async () => []),
+    };
+    TestBed.configureTestingModule({ providers: [ShadowService, { provide: ApiService, useValue: api }] });
+    const service = TestBed.inject(ShadowService);
+    await service.refresh();
+    expect(service.unavailable()).toBe(false);
+    expect(service.driftUnavailable()).toBe(false);
+    expect(service.paperUnavailable()).toBe(true);
+    expect(service.summary()?.enabled).toBe(true);
+    expect(service.drift()?.status).toBe('ok');
+  });
 });

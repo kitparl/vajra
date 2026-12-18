@@ -17,6 +17,9 @@ import {
   RiskLimit,
   RiskRejection,
   RiskStatus,
+  DriftReport,
+  PaperDecision,
+  PaperSummary,
   ShadowDecision,
   ShadowSummary,
   Position,
@@ -107,6 +110,19 @@ export class ApiService {
   /** Newest first. */
   shadowDecisions(limit = 20): Promise<ShadowDecision[]> {
     return this.get(`/shadow/decisions?limit=${limit}`);
+  }
+
+  shadowDrift(): Promise<DriftReport> {
+    return this.get('/shadow/drift');
+  }
+
+  paperSummary(): Promise<PaperSummary> {
+    return this.get('/paper/summary');
+  }
+
+  /** Newest first, across every deployed pin. */
+  paperDecisions(limit = 20): Promise<PaperDecision[]> {
+    return this.get(`/paper/decisions?limit=${limit}`);
   }
 
   /** Rejects with HttpErrorResponse (any non-2xx) or a TimeoutError; the caller decides what "unknown" means. */

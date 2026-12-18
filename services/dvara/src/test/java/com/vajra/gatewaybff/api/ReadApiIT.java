@@ -153,6 +153,51 @@ class ReadApiIT {
     }
 
     @Test
+    void driftAndPaperRequireLogin() throws Exception {
+        Client client = new Client(port);
+        for (String path : List.of("/api/v1/shadow/drift", "/api/v1/paper/summary", "/api/v1/paper/decisions")) {
+            assertThat(client.get(path).statusCode()).as(path).isEqualTo(401);
+        }
+    }
+
+    @Test
+    void shadowDriftPassesThrough() throws Exception {
+        String body = "{\"status\":\"ok\",\"samples\":200}";
+        SIGNAL_ROUTES.put("/api/v1/shadow/drift", new StubResponse(200, body));
+        Client client = loggedIn();
+
+        HttpResponse<String> response = client.get("/api/v1/shadow/drift");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo(body);
+        assertThat(SIGNAL_AUTH_HEADERS).containsExactly("null");
+    }
+
+    @Test
+    void paperSummaryPassesThrough() throws Exception {
+        String body = "{\"enabled\":true,\"counts\":{\"allow\":2}}";
+        SIGNAL_ROUTES.put("/api/v1/paper/summary", new StubResponse(200, body));
+        Client client = loggedIn();
+
+        HttpResponse<String> response = client.get("/api/v1/paper/summary");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo(body);
+    }
+
+    @Test
+    void paperDecisionsPassesLimit() throws Exception {
+        SIGNAL_ROUTES.put("/api/v1/paper/decisions?limit=5", new StubResponse(200, "[{\"verdict\":\"allow\"}]"));
+        SIGNAL_ROUTES.put("/api/v1/paper/decisions", new StubResponse(200, "[]"));
+        SIGNAL_ROUTES.put("/api/v1/paper/decisions?limit=999", new StubResponse(422, "{\"detail\":\"bad\"}"));
+        Client client = loggedIn();
+
+        assertThat(client.get("/api/v1/paper/decisions?limit=5").body()).isEqualTo("[{\"verdict\":\"allow\"}]");
+        assertThat(client.get("/api/v1/paper/decisions").body()).isEqualTo("[]");
+        assertThat(client.get("/api/v1/paper/decisions?limit=999").statusCode()).isEqualTo(422);
+    }
+
+    @Test
     void forwardsPositionsVerbatim() throws Exception {
         String body = "[{\"symbol\":\"BTCUSD\",\"qty\":\"0.5\",\"avgPrice\":\"100000.10\"}]";
         CORE_ROUTES.put("/api/v1/positions", new StubResponse(200, body));

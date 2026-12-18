@@ -36,7 +36,11 @@ export function formatWinRate(value: string | null): string {
   return Number.isFinite(n) ? `${(n * 100).toFixed(0)}%` : '—';
 }
 
-/** What the shadow model would have done to the SMA entries, versus what those entries earned. Verdicts are spelled out, never colour alone. */
+/**
+ * What the shadow model would have done to the SMA entries, versus what those entries earned; whether its live
+ * features still look like its training data (drift); and what the deployed paper filter decided.
+ * Verdicts and statuses are spelled out, never colour alone.
+ */
 @Component({
   selector: 'app-shadow-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -84,6 +88,55 @@ export function formatWinRate(value: string | null): string {
         </div>
       }
     }
+    <section aria-label="Drift">
+      @if (shadow.driftUnavailable()) {
+        <p class="muted" role="alert">Drift unavailable</p>
+      } @else if (shadow.drift(); as d) {
+        <p class="head"><strong>DRIFT {{ d.status }}</strong> <span class="muted">{{ d.samples }}/{{ d.window }} samples</span></p>
+        @if (d.features.length) {
+          <table data-test="drift">
+            <thead><tr><th scope="col">feature</th><th scope="col">PSI</th><th scope="col">status</th></tr></thead>
+            <tbody>
+              @for (f of d.features; track f.name) {
+                <tr><td>{{ f.name }}</td><td>{{ f.psi.toFixed(2) }}</td><td class="verdict">{{ f.status }}</td></tr>
+              }
+            </tbody>
+          </table>
+        }
+      }
+    </section>
+    <section aria-label="Paper filter">
+      @if (shadow.paperUnavailable()) {
+        <p class="muted" role="alert">Paper filter unavailable</p>
+      } @else if (shadow.paper(); as p) {
+        @if (!p.enabled) {
+          <p class="muted">Paper filter off</p>
+        } @else if (!p.model.loaded) {
+          <p class="muted">Paper model not loaded: {{ p.model.reason }}</p>
+        } @else {
+          <p class="head">
+            <strong>PAPER FILTER</strong> {{ p.model.name }} v{{ p.model.version }} · threshold {{ p.model.threshold?.toFixed(2) }}
+            · pin {{ p.model.manifest_sha256?.slice(0, 12) }}
+          </p>
+          <p class="muted">allow {{ p.counts.allow }} · block {{ p.counts.block }} · no_features {{ p.counts.no_features }} · errors {{ p.counts.error }}</p>
+          <div class="scroll" role="region" aria-label="Paper decisions" tabindex="0">
+            <table data-test="paper-decisions">
+              <thead><tr><th scope="col">time (IST)</th><th scope="col">prob</th><th scope="col">verdict</th><th scope="col">reason</th></tr></thead>
+              <tbody>
+                @for (d of shadow.paperDecisions(); track d.decision_time + d.manifest_sha256) {
+                  <tr>
+                    <td>{{ time(d.decision_time) }}</td>
+                    <td>{{ d.probability === null ? '—' : d.probability.toFixed(2) }}</td>
+                    <td class="verdict">{{ d.verdict.toUpperCase() }}</td>
+                    <td>{{ d.reason ?? '—' }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      }
+    </section>
   `,
   styles: `
     .scroll { overflow-x: auto; }
@@ -93,6 +146,7 @@ export function formatWinRate(value: string | null): string {
     thead th { color: var(--text-muted); font-weight: 600; border-bottom: 1px solid var(--border); }
     td.verdict, tbody th { font-weight: 700; }
     .head { margin: 0 0 var(--space-2); }
+    section { margin-top: var(--space-3); }
     .muted { margin: var(--space-2) 0; color: var(--text-muted); }
   `,
 })

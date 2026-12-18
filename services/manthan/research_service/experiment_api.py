@@ -1,3 +1,4 @@
+import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import asdict
@@ -18,10 +19,12 @@ from research_service.market_data import RangeRequest, closed_end, load_market
 from research_service.model_export import MANIFEST_FILE, export_bundle
 from research_service.model_registry import (
     STATUS_CANDIDATE,
+    STATUS_PAPER,
     STATUS_SHADOW,
     ArtifactIntegrityError,
     CandidateModel,
     ExperimentRecord,
+    InvalidTransition,
     ModelRegistry,
     ModelVersion,
     code_hash,
@@ -166,17 +169,29 @@ def experiment_router(core: CoreClient, registry: ModelRegistry, clock: Callable
 
     @router.post("/models/{model_id}/export")
     def export_model(model_id: UUID) -> dict[str, Any]:
+        return export(model_id, paper=False)
+
+    @router.post("/models/{model_id}/export-paper")
+    def export_paper(model_id: UUID) -> dict[str, Any]:
+        return export(model_id, paper=True)
+
+    def export(model_id: UUID, *, paper: bool) -> dict[str, Any]:
         model = registry.get_model(model_id)
         if model is None:
             raise HTTPException(404, detail="model not found")
-        if model.status not in EXPORTABLE_STATUSES:
+        if model.status not in ((STATUS_PAPER,) if paper else EXPORTABLE_STATUSES):
             raise HTTPException(409, detail=f"model status {model.status} cannot be exported")
         try:
-            bundle = export_bundle(model, registry.artifacts_dir)
-        except ArtifactIntegrityError as error:
+            with registry.export_lock(model_id):
+                bundle = export_bundle(model, registry.artifacts_dir)
+                raw = (bundle / MANIFEST_FILE).read_bytes()
+            if not paper:
+                model = registry.mark_shadow(model_id)
+        except (ArtifactIntegrityError, InvalidTransition) as error:
             raise HTTPException(409, detail=str(error)) from error
-        shadow = registry.set_status(model_id, STATUS_SHADOW)
-        manifest = json.loads((bundle / MANIFEST_FILE).read_text())
-        return {"model_version": model_json(shadow), "bundle_path": str(bundle), "manifest": manifest}
+        result = {"model_version": model_json(model), "bundle_path": str(bundle), "manifest": json.loads(raw)}
+        if paper:
+            result["manifest_sha256"] = hashlib.sha256(raw).hexdigest()
+        return result
 
     return router

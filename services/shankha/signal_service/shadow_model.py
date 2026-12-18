@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import numpy as np
 import skops.io as sio
@@ -47,14 +48,34 @@ class ShadowModel:
         return float(self._model.predict_proba(row)[0][1])
 
 
-def _read_manifest(directory: Path) -> dict[str, Any]:
+def _read_manifest(directory: Path, paper_pin: str | None) -> dict[str, Any]:
     try:
-        manifest = json.loads((directory / MANIFEST_FILE).read_text())
+        raw = (directory / MANIFEST_FILE).read_bytes()
+        if paper_pin is not None and hashlib.sha256(raw).hexdigest() != paper_pin:
+            raise BundleRejected("paper manifest sha256 mismatch")
+        manifest = json.loads(raw)
     except (OSError, ValueError) as exc:
         raise BundleRejected(f"manifest missing or unreadable: {exc}") from exc
     if not isinstance(manifest, dict):
         raise BundleRejected("manifest is not a JSON object")
+    if paper_pin is not None:
+        _check_paper_manifest(manifest)
     return manifest
+
+
+def _check_paper_manifest(manifest: dict[str, Any]) -> None:
+    if manifest.get("status") != "paper" or manifest.get("name") != "sma_regime_filter":
+        raise BundleRejected("expected a promoted sma_regime_filter")
+    try:
+        UUID(str(manifest.get("model_id")))
+    except ValueError as exc:
+        raise BundleRejected("invalid registry model_id") from exc
+    version = manifest.get("version")
+    if type(version) is not int or version < 1:
+        raise BundleRejected("invalid model version")
+    threshold = manifest.get("threshold")
+    if type(threshold) not in (int, float) or not 0 <= threshold <= 1:
+        raise BundleRejected("invalid model threshold")
 
 
 def _verified_model_bytes(directory: Path, manifest: dict[str, Any]) -> bytes:
@@ -103,8 +124,8 @@ def _drift_reference(manifest: dict[str, Any]) -> dict[str, Any] | None:
     return reference
 
 
-def load_bundle(directory: Path, fast: int, slow: int, symbol: str) -> ShadowModel:
-    manifest = _read_manifest(directory)
+def load_bundle(directory: Path, fast: int, slow: int, symbol: str, *, paper_pin: str | None = None) -> ShadowModel:
+    manifest = _read_manifest(directory, paper_pin)
     payload = _verified_model_bytes(directory, manifest)
     _check_settings(manifest, fast, slow, symbol)
     drift_reference = _drift_reference(manifest)

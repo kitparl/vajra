@@ -1,4 +1,4 @@
-"""Export a registry model as a self-describing bundle for signal-service shadow mode.
+"""Export a registry model as a self-describing bundle for shadow or paper deployment.
 
 Bundle: `<artifacts_dir>/export/<name>-v<version>/{model.skops, manifest.json}`. The model is written in skops
 format, which refuses unknown types on load, so signal-service never unpickles arbitrary code.
@@ -13,7 +13,7 @@ from typing import Any
 
 import skops.io as sio
 
-from research_service.model_registry import ArtifactIntegrityError, ModelVersion, load_artifact
+from research_service.model_registry import STATUS_PAPER, ArtifactIntegrityError, ModelVersion, load_artifact
 
 MODEL_FILE = "model.skops"
 MANIFEST_FILE = "manifest.json"
@@ -75,7 +75,10 @@ def export_bundle(model: ModelVersion, artifacts_dir: Path) -> Path:
         "source_artifact_sha256": model.artifact_sha256,
         "drift_reference": params.get("drift_reference"),
     }
-    bundle = artifacts_dir / "export" / f"{model.name}-v{model.version}"
+    paper = model.status == STATUS_PAPER
+    if paper:
+        manifest.update(status=STATUS_PAPER, model_id=str(model.id))
+    bundle = artifacts_dir / ("export-paper" if paper else "export") / f"{model.name}-v{model.version}"
     bundle.mkdir(parents=True, exist_ok=True)
     _write_atomic(bundle / MODEL_FILE, payload)
     _write_atomic(bundle / MANIFEST_FILE, json.dumps(manifest, indent=2).encode())

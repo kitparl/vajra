@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -16,10 +17,13 @@ from vajra_common.health import health_router
 from vajra_common.settings import DatabaseSettings
 from vajra_strategies import SmaCross
 
-from signal_service.alerts import SHADOW_MODEL_UNAVAILABLE, WARN, AlertOutbox
+from signal_service.alerts import PAPER_MODEL_UNAVAILABLE, SHADOW_MODEL_UNAVAILABLE, WARN, AlertOutbox
 from signal_service.heartbeat import Heartbeat
+from signal_service.paper_api import paper_router
+from signal_service.paper_filter import PaperState
+from signal_service.paper_store import PaperStore
 from signal_service.publisher import SignalPublisher
-from signal_service.settings import HeartbeatSettings, ShadowSettings, StrategySettings
+from signal_service.settings import HeartbeatSettings, PaperSettings, ShadowSettings, StrategySettings
 from signal_service.shadow_api import shadow_router
 from signal_service.shadow_book import ShadowBook, ShadowState, ShadowStore
 from signal_service.shadow_model import BundleRejected, load_bundle
@@ -65,6 +69,31 @@ def _load_shadow(settings: ShadowSettings | None, strategy: StrategySettings, en
     return ShadowState(enabled=True, model=None, reason=reason)
 
 
+def _load_paper(strategy: StrategySettings, engine: Engine) -> PaperState:
+    """Invalid configuration leaves BUY closed while the runner continues to process SELL."""
+    pin = None
+    try:
+        settings = PaperSettings()
+        if settings.paper_model == "disabled":
+            return PaperState()
+        if not re.fullmatch("[0-9a-f]{64}", settings.paper_model_manifest_sha256):
+            raise BundleRejected("invalid or missing PAPER_MODEL_MANIFEST_SHA256")
+        pin = settings.paper_model_manifest_sha256
+        model = load_bundle(
+            settings.paper_model_dir, strategy.sma_fast, strategy.sma_slow, strategy.sma_symbol, paper_pin=pin
+        )
+        log.info("paper model %s v%s loaded", model.name, model.version)
+        return PaperState(enabled=True, model=model, pin=pin)
+    except Exception as error:
+        reason = error.reason[:200] if isinstance(error, BundleRejected) else f"load failed: {type(error).__name__}"
+        log.error("paper entries disabled: %s", reason)
+    try:
+        AlertOutbox(engine).insert(_utc_now(), PAPER_MODEL_UNAVAILABLE, WARN, f"paper model unavailable: {reason}")
+    except Exception:
+        log.exception("could not store PAPER_MODEL_UNAVAILABLE alert")
+    return PaperState(enabled=True, pin=pin, reason=reason)
+
+
 def create_app(
     settings: DatabaseSettings | None = None,
     heartbeat_settings: HeartbeatSettings | None = None,
@@ -96,6 +125,8 @@ def create_app(
                     shadow_model.name, shadow_model.version, strategy_settings.sma_symbol
                 )
                 book = ShadowBook(engine, app.state.shadow.model, strategy, strategy_settings.sma_symbol, _utc_now)
+            if heartbeat_settings.trading_mode == "PAPER":
+                app.state.paper = _load_paper(strategy_settings, engine)
             sma_runner = SmaCrossRunner(
                 SignalLog(engine),
                 publisher,
@@ -104,6 +135,7 @@ def create_app(
                 strategy_settings,
                 heartbeat_settings.trading_mode,
                 book=book,
+                paper=app.state.paper,
             )
             runner = sma_runner.run()
         task = asyncio.create_task(runner)
@@ -122,4 +154,7 @@ def create_app(
     app.state.shadow_store = ShadowStore(engine)
     app.include_router(health_router(engine))
     app.include_router(shadow_router())
+    app.state.paper = PaperState()
+    app.state.paper_store = PaperStore(engine)
+    app.include_router(paper_router())
     return app

@@ -51,7 +51,6 @@ High-level design, service responsibilities, important flows, strategies, concep
 | 0038 | Drift monitoring for the regime filter: PSI against a training reference, alert only (Phase 6 slice 4) | decision |
 | 0039 | AGENTS.md: other coding agents (Codex) follow CLAUDE.md | decision |
 | 0040 | Promoted regime filter in PAPER trading, pinned export and entry audit (Phase 6 slice 5) | decision |
-| 0041 | Terminal view of drift and the paper filter (Phase 6 slice 6) | decision |
 
 ## Hinglish topic notes (beginner friendly)
 Numbered files above are the formal design record. The **topic folders** below explain the same ideas in simple Hinglish so that everyone can understand easily. Read them in this order if you are new.
@@ -69,7 +68,7 @@ Topic folders are named `NN-topic/` with the next free two-digit number (never r
 | `07-kafka-and-events/` | Event, topic, producer/consumer, Kafka kyun |
 | `08-order-lifecycle/` | Order state machine, idempotency, reconciliation |
 | `09-exchange-connector/` | Adapter pattern, Delta Exchange, API keys, rate limits, instruments, candles |
-| `10-backtesting-and-learning/` | Backtest, lookahead, overfitting, shadow/paper, model registry, drift |
+| `10-backtesting-and-learning/` | Backtest, lookahead, overfitting, shadow/paper, model registry, drift, paper entry filter |
 | `11-ai-llm-usage/` | LLM kahan use karna hai aur kahan nahi |
 | `12-devops-basics/` | Docker, compose, CI, secrets, testnet vs live |
 | `13-frontend-angular/` | Terminal UI, Angular basics, UI sirf gateway se baat karta hai |

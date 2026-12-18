@@ -10,6 +10,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.vajra.coreservice.api.ApiException;
+import com.vajra.coreservice.oms.TradingMode;
+import com.vajra.coreservice.oms.TradingProperties;
 import com.vajra.coreservice.oms.OrderIntent;
 import com.vajra.coreservice.oms.OrderService;
 import com.vajra.coreservice.connector.Venue;
@@ -39,8 +41,42 @@ class SignalListenerTest {
 
     private final OrderService orders = mock(OrderService.class);
     private final Acknowledgment ack = mock(Acknowledgment.class);
-    private final SignalListener listener = new SignalListener(new SignalMapper(CLOCK), orders,
-            new SignalProperties(Duration.ofMinutes(5)), CLOCK);
+    private final SignalListener listener = listenerFor(TradingMode.PAPER);
+
+    private SignalListener listenerFor(TradingMode mode) {
+        return new SignalListener(new SignalMapper(CLOCK), orders, new SignalProperties(Duration.ofMinutes(5)),
+                CLOCK, new TradingProperties(mode));
+    }
+
+    private static ConsumerRecord<String, byte[]> paperRecord() {
+        var signal = SignalMapperTest.signal(SIGNAL_ID, "BTCUSD", "BUY", "MARKET", 1, CLOCK.instant())
+                .toBuilder().setPaperOnly(true).build();
+        return new ConsumerRecord<>("signal.generated", 0, 7L, "BTCUSD", SignalMapperTest.envelope(signal));
+    }
+
+    @Test
+    void paperOnlyReplayCannotTradeOnTestnet() {
+        when(orders.rejectWithoutRisk(any(), eq("PAPER_ONLY_SIGNAL")))
+                .thenReturn(new PlaceOrderResult(order(OrderState.RISK_REJECTED), true));
+        listenerFor(TradingMode.DELTA_TESTNET).onMessage(paperRecord(), ack);
+        verify(orders, never()).place(any());
+        verify(orders).rejectWithoutRisk(any(), eq("PAPER_ONLY_SIGNAL"));
+        verify(ack).acknowledge();
+    }
+
+    @Test
+    void paperOnlyUsesNormalOrderPathInPaper() {
+        when(orders.place(any())).thenReturn(new PlaceOrderResult(order(OrderState.FILLED), true));
+        listener.onMessage(paperRecord(), ack);
+        verify(orders).place(any());
+    }
+
+    @Test
+    void unflaggedSignalStillTradesOnTestnet() {
+        when(orders.place(any())).thenReturn(new PlaceOrderResult(order(OrderState.FILLED), true));
+        listenerFor(TradingMode.DELTA_TESTNET).onMessage(record(), ack);
+        verify(orders).place(any());
+    }
 
     @Test
     void retryableConflictIsNotAcknowledged() {

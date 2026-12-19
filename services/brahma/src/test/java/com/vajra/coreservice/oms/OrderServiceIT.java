@@ -167,6 +167,32 @@ class OrderServiceIT {
     }
 
     @Test
+    void failedRiskCheckRejectsAndRaisesAnAlert() {
+        riskGate.answerWith(RiskDecision.reject(RiskDecision.RISK_CHECK_FAILED));
+
+        Order order = orderService.place(market("rcf-1", Side.BUY, 1)).order();
+
+        assertThat(order.state()).isEqualTo(OrderState.RISK_REJECTED);
+        assertThat(order.reason()).isEqualTo("RISK_CHECK_FAILED");
+        assertThat(fills(order.id())).isEmpty();
+        assertThat(alertKeys()).containsExactly("RISK_CHECK_FAILED");
+        AlertRaised alert = alerts().get(0);
+        assertThat(alert.getSeverity()).isEqualTo(AlertSeverity.ALERT_SEVERITY_WARN);
+        assertThat(alert.getMessage()).contains(order.id().toString(), "BTCUSD", "BUY");
+    }
+
+    /** gateway-bff already alerts on a real veto (LIMIT_BREACH), so core must not alert a second time. */
+    @Test
+    void riskVetoRaisesNoCoreAlert() {
+        riskGate.answerWith(new RiskDecision(false, "POSITION_LIMIT", ApprovingRiskGate.DECISION_ID));
+
+        Order order = orderService.place(market("veto-1", Side.BUY, 1)).order();
+
+        assertThat(order.reason()).isEqualTo("POSITION_LIMIT");
+        assertThat(alertKeys()).isEmpty();
+    }
+
+    @Test
     void localHaltRejectsWithoutCallingRisk() {
         tradingState.setHalted(true, "kill switch", clock.instant());
 

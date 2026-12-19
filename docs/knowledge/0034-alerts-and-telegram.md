@@ -21,6 +21,7 @@ Problems and kill/resume now reach Pranshu on Telegram, even when the terminal i
   | `RECONCILE_MISMATCH` | WARN | a reconcile run finds mismatches (one alert per run, with the count) | at most once per 10 min |
   | `ORDER_STUCK_UNKNOWN` | CRITICAL | an order enters `UNKNOWN` | once per order |
   | `STALE_SIGNAL` | WARN | a stale signal is rejected | none |
+  | `RISK_CHECK_FAILED` (added by 0042) | WARN | risk-service gave no usable answer, so the order is rejected | none |
   | `VENUE_AUTH_FAILED` | CRITICAL | Delta answers 401/403 | at most once per 5 min per venue |
 - **signal-service.** `SIGNAL_EXPIRED` (WARN) is written to `signal.alert_outbox` in the same transaction as the expiry. The existing republish loop drains it: oldest first, up to 50 rows per pass, and a row is marked published only after a successful send.
   - **Bad rows:** a row that cannot be built (for example an unknown severity) gets `failed_at`, an ERROR is logged, and the drain skips it.

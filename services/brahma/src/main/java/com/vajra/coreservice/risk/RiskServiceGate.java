@@ -4,6 +4,7 @@ import com.vajra.coreservice.oms.Order;
 import com.vajra.coreservice.position.Position;
 import com.vajra.coreservice.position.PositionRepository;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,17 +39,24 @@ public class RiskServiceGate implements RiskGate {
 
     @Override
     public RiskDecision approve(Order order) {
+        long start = System.nanoTime();
         try {
             ResponseEntity<ApprovalAnswer> response = http.post()
                     .uri("/api/v1/approvals")
                     .body(request(order))
                     .retrieve()
                     .toEntity(ApprovalAnswer.class);
+            log.info("Risk check for order {} answered in {} ms", order.id(), millisSince(start));
             return decide(order, response);
         } catch (RuntimeException e) {
-            log.warn("Risk check for order {} failed ({}); rejecting", order.id(), e.toString());
+            log.warn("Risk check for order {} failed after {} ms ({}); rejecting", order.id(), millisSince(start),
+                    e.toString());
             return RiskDecision.reject(RiskDecision.RISK_CHECK_FAILED);
         }
+    }
+
+    private static long millisSince(long startNanos) {
+        return Duration.ofNanos(System.nanoTime() - startNanos).toMillis();
     }
 
     private ApprovalRequest request(Order order) {

@@ -21,6 +21,7 @@ import com.vajra.coreservice.oms.Side;
 import com.vajra.coreservice.oms.TimeInForce;
 import com.vajra.coreservice.position.Position;
 import com.vajra.coreservice.position.PositionRepository;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -121,12 +122,45 @@ class RiskServiceGateTest {
         assertRiskCheckFailed(gate.approve(order()));
     }
 
+    /** After a long idle gap risk-service was seen answering in 0.6 to 1.2 s; such an approval must still count. */
+    @Test
+    void slowAnswerWithinTheTimeoutApproves() throws Exception {
+        HttpServer slow = riskServiceAnsweringAfter(Duration.ofMillis(1300));
+        try {
+            RiskDecision decision = timedGate(slow).approve(order());
+
+            assertThat(decision.approved()).isTrue();
+            assertThat(decision.decisionId()).isEqualTo(DECISION_ID);
+        } finally {
+            slow.stop(0);
+        }
+    }
+
     @Test
     void timeoutRejects() throws Exception {
-        HttpServer slow = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        slow.createContext("/api/v1/approvals", exchange -> {
+        HttpServer slow = riskServiceAnsweringAfter(Duration.ofSeconds(5));
+        try {
+            long start = System.nanoTime();
+            RiskDecision decision = timedGate(slow).approve(order());
+            Duration took = Duration.ofNanos(System.nanoTime() - start);
+
+            assertRiskCheckFailed(decision);
+            assertThat(took).isLessThan(Duration.ofSeconds(4));
+        } finally {
+            slow.stop(0);
+        }
+    }
+
+    private RiskServiceGate timedGate(HttpServer riskService) {
+        return new RiskServiceGate(RiskClientConfig.timedClient(),
+                "http://127.0.0.1:" + riskService.getAddress().getPort(), TOKEN, positions);
+    }
+
+    private static HttpServer riskServiceAnsweringAfter(Duration delay) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/approvals", exchange -> {
             try {
-                Thread.sleep(2000);
+                Thread.sleep(delay);
                 byte[] body = answer("APPROVED", null).getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, body.length);
@@ -137,20 +171,8 @@ class RiskServiceGateTest {
                 exchange.close();
             }
         });
-        slow.start();
-        try {
-            RiskServiceGate timed = new RiskServiceGate(RiskClientConfig.timedClient(),
-                    "http://127.0.0.1:" + slow.getAddress().getPort(), TOKEN, positions);
-
-            long start = System.nanoTime();
-            RiskDecision decision = timed.approve(order());
-            Duration took = Duration.ofNanos(System.nanoTime() - start);
-
-            assertRiskCheckFailed(decision);
-            assertThat(took).isLessThan(Duration.ofSeconds(1));
-        } finally {
-            slow.stop(0);
-        }
+        server.start();
+        return server;
     }
 
     private static void assertRiskCheckFailed(RiskDecision decision) {

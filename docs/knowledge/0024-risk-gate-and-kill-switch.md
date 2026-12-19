@@ -11,7 +11,7 @@ status: current
 Every order from `brahma` (core-service) is approved by `maryada` (risk-service) before it can reach a venue. `maryada` is deterministic (no ML, no randomness): same request plus same stored state gives the same decision. It owns the kill-switch. Live trading stays OFF; this slice runs on the paper venue.
 
 ## Approval API
-`POST /api/v1/approvals` on maryada (port 8082). `brahma` calls it from `MaryadaRiskGate` with a **500 ms** connect and read timeout. Every request and answer is stored in `risk.risk_decision` (audit, rule 6).
+`POST /api/v1/approvals` on maryada (port 8082). `brahma` calls it from `MaryadaRiskGate` with a **500 ms** connect and read timeout (read timeout superseded by: 0042, now 2 s). Every request and answer is stored in `risk.risk_decision` (audit, rule 6).
 
 ## Rules and their order (first failing rule rejects)
 1. `INVALID_REQUEST`: missing or unknown fields, `size < 1`, or position arithmetic overflow (`Math.*Exact`; an overflow once approved `Long.MAX_VALUE + 1`, now rejected).

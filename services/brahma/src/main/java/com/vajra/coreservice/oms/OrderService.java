@@ -296,8 +296,15 @@ public class OrderService {
     private Order process(Order order, Instrument instrument) {
         RiskDecision decision = riskCheck(order);
         if (!decision.approved()) {
-            return inTx(() -> lifecycle.riskDecided(
-                    order, OrderState.RISK_REJECTED, decision.reason(), decision.decisionId()));
+            return inTx(() -> {
+                Order rejected = lifecycle.riskDecided(
+                        order, OrderState.RISK_REJECTED, decision.reason(), decision.decisionId());
+                if (RiskDecision.RISK_CHECK_FAILED.equals(decision.reason())) {
+                    alerts.raise(AlertCode.RISK_CHECK_FAILED, "No usable risk-service answer: order " + rejected.id()
+                            + " " + rejected.symbol() + " " + rejected.side() + " was never traded");
+                }
+                return rejected;
+            });
         }
         Order approved = inTx(() -> lifecycle.riskDecided(order, OrderState.APPROVED, null, decision.decisionId()));
         if (approved.reduceOnly() && wouldIncrease(approved)) {

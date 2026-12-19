@@ -8,11 +8,15 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
-/** risk-service client: connect and read timeout 500 ms, so a slow or dead risk-service rejects quickly (fail closed). */
+/**
+ * risk-service client. A dead risk-service rejects after 500 ms (connect); a slow one gets 2 s to answer, because after
+ * a long idle gap its first answer takes 0.6 to 1.2 s. No usable answer in time still rejects (fail closed).
+ */
 @Configuration
 class RiskClientConfig {
 
-    static final Duration TIMEOUT = Duration.ofMillis(500);
+    private static final Duration CONNECT_TIMEOUT = Duration.ofMillis(500);
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(2);
 
     @Bean
     RiskServiceGate riskServiceGate(RiskProperties risk, PositionRepository positions) {
@@ -20,9 +24,9 @@ class RiskClientConfig {
     }
 
     static RestClient.Builder timedClient() {
-        HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
+        HttpClient http = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
-        factory.setReadTimeout(TIMEOUT);
+        factory.setReadTimeout(READ_TIMEOUT);
         return RestClient.builder().requestFactory(factory);
     }
 }

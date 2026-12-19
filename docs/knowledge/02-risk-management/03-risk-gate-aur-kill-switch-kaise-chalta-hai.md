@@ -17,7 +17,9 @@ Hamare project me `risk-service` (folder `maryada`) wahi bank hai. `core-service
 5. Position 5 contracts se upar jayegi? `POSITION_LIMIT` (position kam karne wale order hamesha allowed)
 6. 60 second me 10 se zyada orders? `ORDER_RATE_LIMIT`
 
-**Fail-closed:** agar risk-service jawab hi na de (band hai, 500 ms me late), to order **reject** (`RISK_CHECK_FAILED`). Jaise bank ka server down ho to wo "chalo paisa bhej do" nahi bolta.
+**Fail-closed:** agar risk-service jawab hi na de (band hai, ya 2 second me jawab nahi aaya), to order **reject** (`RISK_CHECK_FAILED`). Jaise bank ka server down ho to wo "chalo paisa bhej do" nahi bolta. Ab aisa hone par ek **WARN alert** bhi aata hai.
+
+**Asli kissa:** pehle hum sirf 500 ms rukte the. Der tak khaali baitha chowkidaar uthne me thoda time leta hai (0.6 se 1.2 second), aur tab tak order reject ho chuka hota tha, jabki chowkidaar "haan" bol raha tha. 10 din tak paper trading chupchaap band rahi. Seekh: timeout itna chhota mat rakho ki sahi jawab bhi late ho jaye, aur reject hone par hamesha batao. Detail: `docs/knowledge/0042-slow-risk-answer-rejected-paper-orders.md`.
 
 ## 2. Kill-switch = ghar ka main switch
 **Example:** Ghar me aag lagne ka dar ho to aap main switch off karte ho, phir baad me aaram se dekhte ho. Ek baar switch dabaa diya, to koi bhi (chahe kisi ne dobara on karne ki koshish ki ho) use bypass nahi kar sakta jab tak aap khud resume na karo.

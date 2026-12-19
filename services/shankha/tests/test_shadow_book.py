@@ -19,6 +19,7 @@ from vajra_common.db import create_engine_from
 from vajra_common.migrations import run_migrations
 from vajra_common.settings import DatabaseSettings
 from vajra_strategies import Candle, SmaCross
+from vajra_strategies.features import history_needed
 from vajra_strategies.fills import entry_price, exit_price, trade_pnl
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
@@ -70,16 +71,23 @@ def _step_through(book: ShadowBook, candles: list[Candle], first: int, last: int
         book.step(candles[: newest + 1], _no_signal)
 
 
-def test_virtual_trade_matches_run_backtest(engine: Engine, fake_model: Any) -> None:
+def _walk() -> list[Candle]:
     rng = random.Random(3)
     walk = [100.0]
     for _ in range(400):
         walk.append(max(50.0, walk[-1] + rng.choice([-2, -1, 0, 1, 2]) + rng.random()))
-    candles = _candles([100] * 250 + [round(w, 2) for w in walk])
+    return _candles([100] * 250 + [round(w, 2) for w in walk])
+
+
+@pytest.mark.parametrize("candles_per_step", [1, 60, 400])  # more than 1: the laptop slept, candles came back in bulk
+def test_virtual_trade_matches_run_backtest(engine: Engine, fake_model: Any, candles_per_step: int) -> None:
+    candles = _walk()
     model = fake_model()
     strategy = SmaCross(FAST, SLOW)
+    book = _book(engine, model)
 
-    _step_through(_book(engine, model), candles, 240, len(candles) - 1)
+    for newest in [*range(240, len(candles) - 1, candles_per_step), len(candles) - 1]:
+        book.step(candles[: newest + 1], _no_signal)
 
     expected = [
         t
@@ -158,6 +166,53 @@ def test_restart_resumes_open_decision(engine: Engine, fake_model: Any) -> None:
     (row,) = _rows(engine)
     assert (row["status"], row["exit_decision_time"]) == ("closed", candles[SELL].open_time)
     assert row["exit_price"] == exit_price(candles[EXIT].open, Decimal("2"))
+
+
+def test_restart_while_flat_records_entries_missed_since_the_last_exit(engine: Engine, fake_model: Any) -> None:
+    candles = _candles([*TRADE, 94, 94, 99, 104, 105, 95, 94])
+    _step_through(_book(engine, fake_model()), candles, 240, EXIT)  # first trade closed, then the service stops
+
+    _book(engine, fake_model()).step(candles, _no_signal)
+
+    second_buy = next(
+        c.open_time
+        for i, c in enumerate(candles)
+        if i > EXIT and SmaCross(FAST, SLOW).decide(candles[: i + 1], 0) == "BUY"
+    )
+    assert [(r["decision_time"], r["status"]) for r in _rows(engine)] == [
+        (candles[DECISION].open_time, "closed"),
+        (second_buy, "closed"),
+    ]
+
+
+def test_first_start_ignores_entries_before_the_model_was_deployed(engine: Engine, fake_model: Any) -> None:
+    book = _book(engine, fake_model())
+
+    book.step(_candles(TRADE), _no_signal)
+    book.step(_candles([*TRADE, 94]), _no_signal)
+
+    assert _rows(engine) == []
+
+
+def test_missed_entry_without_feature_history_in_the_window_is_not_recorded(engine: Engine, fake_model: Any) -> None:
+    """The fetch window is capped, so its oldest candles have no history: that is not a real `no_features` case."""
+    candles = _candles([*TRADE, 94])
+    book = _book(engine, fake_model())
+    book.step(candles[:DECISION], _no_signal)
+
+    book.step(candles[DECISION - SLOW :], _no_signal)
+
+    assert _rows(engine) == []
+
+
+def test_history_start_covers_candles_not_yet_checked_while_flat(engine: Engine, fake_model: Any) -> None:
+    candles = _candles(TRADE)
+    book = _book(engine, fake_model())
+
+    book.step(candles[:DECISION], _no_signal)
+
+    next_unchecked = candles[DECISION].open_time
+    assert book.history_start() == next_unchecked - timedelta(minutes=history_needed(SLOW) - 1)
 
 
 def test_history_start_covers_open_decision(engine: Engine, fake_model: Any) -> None:

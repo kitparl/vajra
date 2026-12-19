@@ -337,7 +337,7 @@ def _insert_open_decision(engine: Engine, entry_time: datetime) -> None:
         )
 
 
-def test_shadow_extends_window_for_open_decision_capped_at_one_day(engine: Engine, fake_model: Any) -> None:
+def test_shadow_extends_window_for_open_decision_capped_at_seven_days(engine: Engine, fake_model: Any) -> None:
     entry = NOW - timedelta(hours=10)
     _insert_open_decision(engine, entry)
     core = FakeCore(_live(4, CROSS_UP))
@@ -350,11 +350,30 @@ def test_shadow_extends_window_for_open_decision_capped_at_one_day(engine: Engin
                 "update signal.shadow_decision set entry_time = :e, status = 'open', reason = null "
                 "where reason = 'history_gap'"
             ),
-            {"e": NOW - timedelta(days=3)},
+            {"e": NOW - timedelta(days=10)},
         )
     core = FakeCore(_live(4, CROSS_UP))
     asyncio.run(_runner(engine, core, book=_book(engine, fake_model())).tick())
-    assert [r[0] for r in core.ranges] == [NOW - timedelta(minutes=11), NOW - timedelta(hours=24)]
+    assert [r[0] for r in core.ranges] == [NOW - timedelta(minutes=11), NOW - timedelta(days=7)]
+
+
+def test_shadow_records_the_buy_missed_while_the_laptop_slept(engine: Engine, fake_model: Any) -> None:
+    times = [NOW]
+    clock = lambda: times[0]  # noqa: E731
+    core = FakeCore(_live(4, [100] * 260))
+    publisher = FakePublisher()
+    runner = _runner(engine, core, publisher, book=_book(engine, fake_model(), clock), clock=clock)
+    asyncio.run(runner.tick())
+
+    times[0] = NOW + timedelta(hours=10)
+    slept = [99, 104, 105, 95, 94] + [94] * 595  # one full trade, then flat until now
+    candles = _candles([100] * 260 + slept + [0], _at(4, [100] * 260)[0].open_time)
+    core.candle_rows = candles
+    asyncio.run(runner.tick())
+
+    assert _shadow_rows(engine) == [("closed", None, candles[261].open_time)]
+    assert core.ranges[-1][0] <= candles[261 - history_needed(3) + 1].open_time
+    assert publisher.published == []  # a missed BUY is never traded late
 
 
 def test_shadow_fetch_failure_never_blocks_signal(engine: Engine, fake_model: Any) -> None:

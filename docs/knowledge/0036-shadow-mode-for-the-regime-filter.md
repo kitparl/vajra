@@ -30,7 +30,7 @@ Pranshu's choices:
 3. **Load (signal-service).** At start-up, when `SHADOW_MODEL=enabled`:
    - It reads `/models/shadow` (a read-only bind mount) and checks the sha256, that `fast`/`slow`/symbol equal the running strategy, and that the features equal `FEATURE_NAMES`.
    - Any failure turns shadow **off**. Trading is unchanged, health stays OK, and one WARN alert `SHADOW_MODEL_UNAVAILABLE` (source `signal`) is raised per start.
-4. **Virtual book.** After the real signal step of every tick, the shadow step runs inside `try/except`. It makes its own core candle call: `history_needed(slow) + 8` candles, or up to 24 h when recovering an open row after a restart.
+4. **Virtual book.** After the real signal step of every tick, the shadow step runs inside `try/except`. It makes its own core candle call: `history_needed(slow) + 8` candles, or up to 24 h when recovering an open row after a restart (superseded by: 0043, up to 7 days, also while flat).
    - It enters on `SmaCross.decide(closed, 0) == "BUY"` while virtually flat, and exits on `decide(closed, 1) == "SELL"`. It is independent of core's real position, so risk rejections or the kill switch do not distort it.
    - Fills use the shared `vajra_strategies.fills` rule, the same one `run_backtest` uses: next-candle open with slippage, a fee per leg, and the cost parameters from the manifest.
    - A test pins exact equality with `run_backtest` trades.
@@ -65,7 +65,7 @@ Pranshu's choices:
 
 ## Follow-ups
 - **Old open rows:** a row left `open` by an old model version stays open after a new version is deployed. Mark it `model_replaced` in slice 3.
-- **Missed BUYs after a restart:** catch-up checks only the newest candle for a BUY, so a cross during an outage is not recorded.
+- **Missed BUYs after a restart:** catch-up checks only the newest candle for a BUY, so a cross during an outage is not recorded. Superseded by: 0043
 - **Exponent form:** money values are `str(Decimal)` and can appear as `0E-8`. The UI parses them as numbers.
 - **Stuck placeholder:** a failed lazy chunk load leaves "Loading shadow…" on screen.
 - **Bundle headroom:** the UI initial bundle has only about 1.5 kB left under its budget.

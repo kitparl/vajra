@@ -101,14 +101,14 @@ class ShadowStore:
             result = conn.execute(sql, {"replaced": MODEL_REPLACED, "n": model_name, "v": current_version, "s": symbol})
         return result.rowcount
 
-    def exists(self, model_name: str, model_version: int, symbol: str, decision_time: datetime) -> bool:
+    def flat_since(self, model_name: str, model_version: int, symbol: str) -> datetime | None:
+        """Newest candle this model version's rows already account for (last SELL or decision); None without rows."""
         sql = text(
-            "select exists (select 1 from signal.shadow_decision "
-            "where model_name = :n and model_version = :v and symbol = :s and decision_time = :t)"
+            "select max(coalesce(exit_decision_time, decision_time)) from signal.shadow_decision "
+            "where model_name = :n and model_version = :v and symbol = :s"
         )
         with self._engine.connect() as conn:
-            params = {"n": model_name, "v": model_version, "s": symbol, "t": decision_time}
-            return bool(conn.execute(sql, params).scalar())
+            return conn.execute(sql, {"n": model_name, "v": model_version, "s": symbol}).scalar()
 
     def insert(self, decision: ShadowDecision) -> None:
         """A unique conflict (same candle, or a second open row) means it is already recorded: do nothing."""
@@ -204,6 +204,7 @@ class ShadowBook:
         self._symbol = symbol
         self._clock = clock
         self._checked: tuple[UUID, datetime] | None = None  # (open row, newest candle already checked for SELL)
+        self._checked_flat: datetime | None = None  # newest candle already checked for BUY
 
     def drift(self) -> DriftReport:
         """Drift of this model version's newest stored features against its training reference. Read-only."""
@@ -211,17 +212,26 @@ class ShadowBook:
         return drift_report(self._model.drift_reference, rows)
 
     def history_start(self) -> datetime | None:
-        """Oldest candle open time the open decision still needs; None when the book is flat."""
-        row = self._open()
-        return None if row is None else self._needed_from(row)
-
-    def step(self, closed: Sequence[Candle], signal_id_for: Callable[[datetime], UUID | None]) -> None:
-        """Advance the open decision with the closed candles, then, if flat, record a BUY on the newest one."""
+        """Oldest candle open time the next step needs; None on a first start, when only the newest candle counts."""
         row = self._open()
         if row is not None:
-            row = self._advance(row, closed)
-        if row is None or row.status != OPEN:
-            self._maybe_enter(closed, signal_id_for)
+            return self._needed_from(row)
+        checked = self._flat_checked_until()
+        # features of the first unchecked candle: it is itself one of the `history_needed` candles
+        return None if checked is None else checked + _MINUTE - (history_needed(self._strategy.slow) - 1) * _MINUTE
+
+    def step(self, closed: Sequence[Candle], signal_id_for: Callable[[datetime], UUID | None]) -> None:
+        """Replay every closed candle not yet checked, in order, exactly as `run_backtest` would.
+
+        Several candles arrive at once after downtime (core backfills them), so one step may close the open
+        decision and record further trades. Each decision reads only candles up to its own decision candle.
+        """
+        while True:
+            row = self._open()
+            if row is not None and self._advance(row, closed).status == OPEN:
+                return
+            if not self._record_next_entry(closed, signal_id_for):
+                return
 
     def _open(self) -> ShadowDecision | None:
         return self._store.open_decision(self._model.name, self._model.version, self._symbol)
@@ -292,13 +302,35 @@ class ShadowBook:
             status=CLOSED,
         )
 
-    def _maybe_enter(self, closed: Sequence[Candle], signal_id_for: Callable[[datetime], UUID | None]) -> None:
-        if self._strategy.decide(closed, 0) != "BUY":
-            return
+    def _flat_checked_until(self) -> datetime | None:
+        """Newest candle already checked for BUY, also across a restart; None when this version never ran before."""
+        stored = self._store.flat_since(self._model.name, self._model.version, self._symbol)
+        return max((t for t in (stored, self._checked_flat) if t is not None), default=None)
+
+    def _record_next_entry(self, closed: Sequence[Candle], signal_id_for: Callable[[datetime], UUID | None]) -> bool:
+        """Record the first BUY among the unchecked candles; False when there is none.
+
+        A first start checks only the newest candle, so nothing from before the deployment counts as evidence. Older
+        candles without full feature history (the fetch window is capped) are skipped, not recorded as `no_features`.
+        """
+        checked = self._flat_checked_until()
+        newest = len(closed) - 1
+        slow = self._strategy.slow
+        for index, candle in enumerate(closed):
+            if index != newest and (checked is None or index + 1 < history_needed(slow)):
+                continue
+            if checked is not None and candle.open_time <= checked:
+                continue
+            if self._strategy.decide(closed[max(0, index - slow) : index + 1], 0) == "BUY":
+                self._record_entry(closed[: index + 1], signal_id_for)
+                return True
+        self._checked_flat = closed[-1].open_time
+        return False
+
+    def _record_entry(self, closed: Sequence[Candle], signal_id_for: Callable[[datetime], UUID | None]) -> None:
+        """Store the model's verdict for a BUY decided on `closed[-1]`."""
         model = self._model
         decision_time = closed[-1].open_time
-        if self._store.exists(model.name, model.version, self._symbol, decision_time):
-            return
         slow = self._strategy.slow
         features = entry_features(closed[-history_needed(slow) :], self._strategy.fast, slow)
         row = ShadowDecision(

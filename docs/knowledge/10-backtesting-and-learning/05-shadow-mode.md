@@ -46,4 +46,13 @@ Ye number slice 3 ke "gate" ka saboot banenge. Gate paas karne ke baad hi model 
 - **Kharab model file:** VPS par pickle file load nahi hoti, sirf skops, aur wo bhi fingerprint milne ke baad. Isliye bigdi ya chhedi hui file koi code nahi chala sakti.
 - **Naya model:** naya bundle copy karo aur signal-service dobara start karo. Bina restart ke model badalna (hot-swap) nahi hota, taaki saaf rahe ki kab kaunsa model chala.
 
-Formal record: `0036-shadow-mode-for-the-regime-filter.md`.
+## Laptop so gaya to?
+Socho naya driver beech safar me so gaya, par gaadi me **dashcam** laga tha. Jaagne par wo recording shuru se dekhta hai aur har mod par apna faisla likhta hai. Shart ek hi: wo recording ko **aage badha kar nahi dekhta**, warna cheating hogi.
+
+Shadow bhi ab yahi karta hai. Laptop jaagne par core chhooti candles bhar deta hai, aur shadow ek-ek karke unhe dekhta hai (7 din tak peeche). Pehle wo sirf sabse nayi candle dekhta tha, isliye 37 me se sirf 3 BUY likhe gaye the.
+
+Do baatein yaad rakho:
+- Asli ya paper trade kabhi late nahi lagta. Ye sirf shadow ki notebook hai.
+- Model deploy hone se **pehle** ke BUY notebook me nahi aate.
+
+Formal record: `0036-shadow-mode-for-the-regime-filter.md`, `0043-shadow-catches-up-after-downtime.md`.

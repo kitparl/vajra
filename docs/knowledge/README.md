@@ -53,6 +53,7 @@ High-level design, service responsibilities, important flows, strategies, concep
 | 0040 | Promoted regime filter in PAPER trading, pinned export and entry audit (Phase 6 slice 5) | decision |
 | 0041 | Terminal view of drift and the paper filter (Phase 6 slice 6) | decision |
 | 0042 | Slow risk answers rejected paper orders: 2 s read timeout and an alert | learning |
+| 0043 | Shadow catches up on entries missed during downtime | learning |
 
 ## Hinglish topic notes (beginner friendly)
 Numbered files above are the formal design record. The **topic folders** below explain the same ideas in simple Hinglish so that everyone can understand easily. Read them in this order if you are new.

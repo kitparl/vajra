@@ -20,7 +20,7 @@ from signal_service.signal_log import SignalLog, SignalRow
 CANDLE_LENGTH = timedelta(minutes=1)
 EXTRA_CANDLES = 5 + 3  # decision span slack plus the dropped snapshot and sync lag
 CANDLE_INDEX = "signal_log_candle_uidx"
-MAX_SHADOW_HISTORY = timedelta(hours=24)  # restart recovery window for an open shadow decision
+MAX_SHADOW_HISTORY = timedelta(days=7)  # how far back shadow catches up after downtime
 SHADOW_ALERT_INTERVAL = timedelta(minutes=10)
 DRIFT_CHECK_INTERVAL = timedelta(minutes=10)
 DRIFT_ALERT_INTERVAL = timedelta(hours=24)
@@ -153,7 +153,7 @@ class SmaCrossRunner:
             log.exception("could not store PAPER_FILTER_ERROR alert")
 
     def _shadow_start(self, now: datetime) -> datetime:
-        """Feature history, and after a restart the candles since the open decision (max 24 h)."""
+        """Feature history, and after downtime every candle the book has not checked yet (max MAX_SHADOW_HISTORY)."""
         assert self._book is not None
         start = now - (history_needed(self._strategy.slow) + EXTRA_CANDLES) * CANDLE_LENGTH
         resume = self._book.history_start()

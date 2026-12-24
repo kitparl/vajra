@@ -1,6 +1,13 @@
 # Base stack, reused on the VPS later (0014). Only ui publishes a port (127.0.0.1:8088); scripts/check-compose-ports.sh enforces it.
 # Memory limits are the 0014 budget; check with scripts/check-memory.sh.
+# Own images are vajra/<service>:<VAJRA_VERSION>, so an older version can be started again (0044).
+# scripts/check-compose-images.sh enforces the tag and the log limit.
 name: vajra
+
+# Docker never rotates logs by default; on the VPS they would slowly fill the disk.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
 
 x-java-health: &java-health
   test: ["CMD-SHELL", "wget -qO- http://localhost:$${PORT}/actuator/health | grep -q UP"]
@@ -16,6 +23,7 @@ x-python-health: &python-health
 
 services:
   postgres:
+    logging: *logging
     image: ${POSTGRES_IMAGE}
     command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=50"]
     environment:
@@ -40,6 +48,7 @@ services:
       retries: 20
 
   kafka:
+    logging: *logging
     image: ${KAFKA_IMAGE}
     environment:
       KAFKA_NODE_ID: 1
@@ -69,6 +78,7 @@ services:
 
   # One-shot: creates topics (auto-create is off). Nothing depends on it, so a Kafka outage never blocks services.
   kafka-init:
+    logging: *logging
     image: ${KAFKA_IMAGE}
     entrypoint: ["/bin/sh", "/create-topics.sh"]
     environment:
@@ -80,6 +90,7 @@ services:
     restart: "no"
 
   redis:
+    logging: *logging
     image: ${REDIS_IMAGE}
     command: ["redis-server", "--maxmemory", "48mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
     mem_limit: 64m
@@ -91,7 +102,9 @@ services:
       retries: 20
 
   core-service:
+    logging: *logging
     build: { context: ../.., dockerfile: services/java.Dockerfile, args: { SERVICE: brahma } }
+    image: vajra/core-service:${VAJRA_VERSION:-dev}
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/vajra
       DB_USER: core_svc
@@ -110,7 +123,9 @@ services:
     healthcheck: *java-health
 
   risk-service:
+    logging: *logging
     build: { context: ../.., dockerfile: services/java.Dockerfile, args: { SERVICE: maryada } }
+    image: vajra/risk-service:${VAJRA_VERSION:-dev}
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/vajra
       DB_USER: risk_svc
@@ -125,7 +140,9 @@ services:
     healthcheck: *java-health
 
   gateway-bff:
+    logging: *logging
     build: { context: ../.., dockerfile: services/java.Dockerfile, args: { SERVICE: dvara } }
+    image: vajra/gateway-bff:${VAJRA_VERSION:-dev}
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/vajra
       DB_USER: gateway_svc
@@ -150,7 +167,9 @@ services:
 
   # Only published port in the stack; Tailscale serve fronts it on the VPS. Non-root nginx, read-only rootfs.
   ui:
+    logging: *logging
     build: { context: ../../ui, dockerfile: Dockerfile }
+    image: vajra/ui:${VAJRA_VERSION:-dev}
     ports: ["127.0.0.1:8088:8080"]
     read_only: true
     tmpfs: [/tmp, /var/cache/nginx, /run]
@@ -166,7 +185,9 @@ services:
       retries: 18
 
   signal-service:
+    logging: *logging
     build: { context: ../.., dockerfile: services/python.Dockerfile, args: { SERVICE: shankha, PACKAGE: signal-service, MODULE: signal_service, PORT: 8091 } }
+    image: vajra/signal-service:${VAJRA_VERSION:-dev}
     environment:
       DB_URL: postgresql+psycopg://postgres:5432/vajra
       DB_USER: signal_svc
@@ -193,8 +214,10 @@ services:
 
   # research-service runs on the laptop only (0014): scripts/compose.sh --profile research up -d research-service
   research-service:
+    logging: *logging
     profiles: ["research"]
     build: { context: ../.., dockerfile: services/python.Dockerfile, args: { SERVICE: manthan, PACKAGE: research-service, MODULE: research_service, PORT: 8092 } }
+    image: vajra/research-service:${VAJRA_VERSION:-dev}
     environment:
       DB_URL: postgresql+psycopg://postgres:5432/vajra
       DB_USER: research_svc

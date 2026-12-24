@@ -60,7 +60,7 @@ status: current
 2. **Laptop:** `scripts/compose.sh up -d --build --wait gateway-bff ui`, then open `http://localhost:8088`.
 3. **VPS**, using base compose only and never `compose.sh`, which adds the dev overlay:
    ```
-   scripts/compose-vps.sh up -d --build --wait
+   scripts/compose-vps.sh up -d --build --wait   # may exit 1 only because kafka-init finished; see 0044
    curl -s http://127.0.0.1:8088   # serves the login page (Nginx is plain http; Tailscale adds HTTPS)
    ```
 4. **Tailscale on the VPS host**, done by Pranshu because it needs his account:

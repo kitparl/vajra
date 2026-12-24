@@ -1,4 +1,5 @@
-FROM node:26.13.1-alpine AS build
+# Static files are portable: build on the machine's own architecture, whatever the image is for (0044).
+FROM --platform=$BUILDPLATFORM node:26.13.1-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci

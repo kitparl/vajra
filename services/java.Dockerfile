@@ -2,7 +2,8 @@
 #   docker build -f services/java.Dockerfile --build-arg SERVICE=brahma .
 # SERVICE is the folder under services/ (Sanskrit); the jar inside is named by its role artifactId (core-service).
 # glibc build image: the protoc binary fetched by protobuf-maven-plugin does not run on Alpine (musl).
-FROM maven:3.10.0-eclipse-temurin-25-noble AS build
+# A jar is portable, so it is built on the machine's own architecture even when the image is for another one (0044).
+FROM --platform=$BUILDPLATFORM maven:3.10.0-eclipse-temurin-25-noble AS build
 ARG SERVICE
 WORKDIR /src
 COPY contracts/proto contracts/proto

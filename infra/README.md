@@ -18,4 +18,5 @@ scripts/compose.sh down                            # add -v to wipe data
 ```
 
 The VPS is small and shared with LifeOS: every container keeps an explicit `mem_limit`.
+Own images are `vajra/<service>:<VAJRA_VERSION, default dev>`. Building them for the VPS (amd64): `docs/knowledge/0044-versioned-images-for-the-vps.md`.
 Secrets come from env vars / a secret manager, never from files in this repo.

@@ -83,6 +83,8 @@ jobs:
         run: scripts/compose.sh config -q
       - name: Only ui publishes a port
         run: scripts/check-compose-ports.sh
+      - name: Own images are versioned, logs rotate
+        run: scripts/check-compose-images.sh
       - name: Start Postgres
         run: scripts/compose.sh up -d --wait postgres
       - name: Role isolation test

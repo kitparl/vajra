@@ -37,11 +37,7 @@ scripts/pull-backups.sh <ssh-host> [--install]             # laptop
 scripts/check-backup.sh ~/vajra-backups/<name>.dump        # laptop
 /opt/vajra/current/restore.sh <version> <dump>             # VPS; asks to type RESTORE
 ```
-Timer, once on the VPS as root:
-```
-cp /opt/vajra/current/vajra-backup.* /etc/systemd/system/
-systemctl daemon-reload && systemctl enable --now vajra-backup.timer
-```
+Installing the timer: 0047, step 7. It must run as the user you log in with, not as root: dumps are readable only by their owner, and the laptop copies them as that user.
 
 ## Check (laptop, 2026-12-24)
 - The whole rehearsal of 0045, with new backup, copy and restore scenarios, passed in 638 s. Among them: a failing `pg_dump`, a damaged file, a backup during a deploy, wrong row counts before the switch, and a restore over a migration (31 s, deploy included).

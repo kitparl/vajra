@@ -4,12 +4,14 @@ import copy
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+VPS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(VPS))
 import preflight  # noqa: E402
 
 COMPOSE_TEXT = "a: ${DB_PASSWORD}\nb: ${TRADING_MODE:-PAPER}\nc: ${POSTGRES_IMAGE}\n"
@@ -202,6 +204,58 @@ class BackupAgeTest(unittest.TestCase):
     def test_none(self):
         self.assertEqual(self.age(), "none")
         self.assertEqual(preflight.last_backup(Path("/nope"), now=0), "none")
+
+
+class NewEnvTest(unittest.TestCase):
+    """new-env.sh must write a file that preflight accepts for the real compose.yaml."""
+
+    HASH = "$2a$12$" + "a" * 53
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.env_file = Path(self.tmp.name) / ".env"
+
+    def run_script(self, *answers):
+        return subprocess.run(
+            [str(VPS / "new-env.sh")],
+            input="\n".join(answers) + "\n",
+            env={**os.environ, "VAJRA_HOME": self.tmp.name},
+            capture_output=True,
+            text=True,
+        )
+
+    def test_passes_preflight(self):
+        done = self.run_script("pranshu", self.HASH, "vps.tail1234.ts.net")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        env = preflight.parse_env(self.env_file.read_text())
+        images = {name: "x" for name in ("POSTGRES_IMAGE", "KAFKA_IMAGE", "REDIS_IMAGE")}  # from versions.env
+        compose_text = (VPS.parent / "compose/compose.yaml").read_text()
+        mode = self.env_file.stat().st_mode & 0o777
+        self.assertEqual(preflight.check_env({**env, **images}, mode, compose_text), [])
+        self.assertEqual(env["GATEWAY_UI_ORIGIN"], "https://vps.tail1234.ts.net:8443")
+        self.assertEqual(env["GATEWAY_ADMIN_PASSWORD_HASH"], self.HASH)
+        secrets = [value for name, value in env.items() if name.endswith(("_PASSWORD", "_TOKEN")) and value]
+        self.assertEqual(len(set(secrets)), 8)
+        self.assertFalse([value for value in secrets if value in done.stdout + done.stderr])
+
+    def test_never_overwrites(self):
+        self.env_file.write_text("keep")
+        self.assertNotEqual(self.run_script("pranshu", self.HASH, "vps.tail1234.ts.net").returncode, 0)
+        self.assertEqual(self.env_file.read_text(), "keep")
+
+    def test_bad_answers_write_nothing(self):
+        good = ["pranshu", self.HASH, "vps.tail1234.ts.net"]
+        for index, bad in (
+            (0, ""),
+            (0, "a b"),
+            (1, "my-plain-password"),
+            (2, "https://vps.tail1234.ts.net"),
+            (2, "vps"),
+        ):
+            answers = [bad if i == index else value for i, value in enumerate(good)]
+            self.assertNotEqual(self.run_script(*answers).returncode, 0, bad)
+            self.assertFalse(self.env_file.exists())
 
 
 if __name__ == "__main__":

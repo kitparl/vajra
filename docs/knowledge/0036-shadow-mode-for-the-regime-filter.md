@@ -49,6 +49,8 @@ Pranshu's choices:
 - **The UI loads the panel lazily.** The panel is loaded with a dynamic import, which keeps the initial bundle at 498.5 kB, under the 500 kB budget. `@defer` was tried and made the bundle larger.
 
 ## Runbook: deploy a model to shadow
+On the VPS the folder is `/opt/vajra/models/shadow/<name>-v<version>`, and the change is applied with `deploy.sh` (0047).
+
 1. **Export.** On the laptop, `POST http://127.0.0.1:8092/api/v1/models/<id>/export`.
 2. **Copy.** First create the folder as your own user: `mkdir -p ~/vajra/models/shadow` on the VPS. Otherwise Docker creates it as root and scp fails. Then copy `research-artifacts/export/<name>-v<version>/` (both files) into `models/shadow/` on the target machine. On the VPS that is `~/vajra/models/shadow`, copied with scp over Tailscale. `models/` is git-ignored.
 3. **Enable.** Set `SHADOW_MODEL=enabled` in that machine's `.env`. Set `SHADOW_MODEL_HOST_DIR` if the folder is elsewhere.

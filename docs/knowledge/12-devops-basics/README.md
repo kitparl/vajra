@@ -12,6 +12,7 @@
 | `05-image-version-aur-rollback.md` | Image par version kyun, arm64 vs amd64, log rotation |
 | `06-deploy-aur-preflight.md` | Deploy se pehle jaanch, rollback kab hota hai aur kab nahi |
 | `07-backup-aur-restore.md` | Roz ka backup, laptop par copy, backup ko saabit karna, restore |
+| `08-vps-par-pehla-deploy.md` | Pehle deploy ka safar, kram kyun zaroori hai, gadbad me kya karein |
 
 ## Ek line me saar
 Code ko har jagah **same tarah chalane** aur **secrets surakshit** rakhne ke tareeke.

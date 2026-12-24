@@ -40,9 +40,9 @@ done
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 # From the commit, not from the working folder. This is all the VPS needs besides the images.
-git archive HEAD infra/compose/compose.yaml infra/postgres/init infra/kafka/create-topics.sh infra/vps/preflight.py infra/vps/deploy.sh |
+git archive HEAD infra/compose/compose.yaml infra/postgres/init infra/kafka/create-topics.sh infra/vps ':!infra/vps/test' |
   tar -xf - -C "$stage"
-mv "$stage/infra/vps/preflight.py" "$stage/infra/vps/deploy.sh" "$stage/"
+mv "$stage"/infra/vps/* "$stage/"
 rmdir "$stage/infra/vps"
 {
   echo "VAJRA_VERSION=$version"

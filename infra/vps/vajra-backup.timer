@@ -1,0 +1,10 @@
+[Unit]
+Description=Vajra daily database backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 UTC
+# a run missed while the VPS was down is made up after it starts
+Persistent=true
+
+[Install]
+WantedBy=timers.target

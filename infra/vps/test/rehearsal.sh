@@ -24,10 +24,6 @@ main_ids() { docker ps -q --filter label=com.docker.compose.project=vajra | sort
 said() { grep -q -- "$1" "$WORK/out.log" || { tail -20 "$WORK/out.log"; die "output does not mention: $1"; }; }
 release() { (cd "$WORK/src" && PATH="$WORK/bin:$PATH" scripts/release-vps.sh fake-vps) > "$WORK/out.log" 2>&1; }
 
-restore_steps() { # the commands in docs/knowledge/0045, so the documented steps are the tested ones
-  sed -n '/<!-- restore -->/,/<!-- end -->/p' "$REPO"/docs/knowledge/0045-*.md | sed '/^```/d; /^<!--/d'
-}
-
 commit() { # $1 = version, the working tree of the clone is what this version contains
   echo "current: $1" > "$WORK/src/docs/releases/VERSION"
   git -C "$WORK/src" add -A
@@ -59,16 +55,18 @@ setup() {
 
   cat > "$WORK/bin/ssh" <<STUB
 #!/usr/bin/env bash
+while [[ "\$1" == -o ]]; do shift 2; done
 shift
 if [[ -n "\${CUT_BEFORE_RENAME:-}" && "\$*" == mv\ * ]]; then exit 255; fi
 exec docker exec -i $VPS sh -c "\$*"
 STUB
-  chmod +x "$WORK/bin/ssh"
+  printf '#!/bin/sh\necho "$*" >> %s/notified\n' "$WORK" > "$WORK/bin/osascript"
+  chmod +x "$WORK/bin/ssh" "$WORK/bin/osascript"
   # Docker Desktop's VM has less swap than the VPS rule asks for; everything else in meminfo is real.
   docker run --rm alpine sed 's/^SwapTotal:.*/SwapTotal:       2097148 kB/' /proc/meminfo > "$WORK/meminfo"
   docker build -q -t vajra-rehearsal-vps - >/dev/null <<'IMG'
 FROM docker:29-cli
-RUN apk add --no-cache bash python3
+RUN apk add --no-cache bash python3 util-linux coreutils
 IMG
   docker run -d --name "$VPS" -v "$WORK:$WORK" -v /var/run/docker.sock:/var/run/docker.sock \
     -v "$WORK/meminfo:/proc/meminfo:ro" -e VAJRA_HOME -e COMPOSE_PROJECT_NAME \
@@ -160,27 +158,119 @@ deploy_scenarios() {
   ok "only the oldest release was removed"
   before="$(all_ids)"
   if deploy 90.0.2; then die "went back over a migration"; fi
-  said "migration"; said "pre-90.0.2-to-90.0.5"
+  said "migration"; said "restore.sh 90.0.2 .*pre-90.0.2-to-90.0.5"
   [[ "$(all_ids)" == "$before" && "$(current)" == 90.0.5 ]] || die "a refused rollback changed something"; ok "going back is refused"
 
   restore_scenario
+  backup_scenario
+  pull_scenario
   stop_scenario
   cat "$VAJRA_HOME/history.log"
 }
 
+backups() { ls "$VAJRA_HOME/backups"; }
+restore() { # $1 = typed answer, $2 = version, $3 = dump
+  docker exec -i "$VPS" bash -c "$VAJRA_HOME/current/restore.sh $2 $3" <<<"$1" > "$WORK/out.log" 2>&1
+}
+
 restore_scenario() { # expects 90.0.5 to run, deployed over 90.0.2
-  echo "restore the dump from before the migration (steps from 0045), then go back"
-  sql "UPDATE core.marker SET n = 43" >/dev/null
-  vps "OLD=90.0.2; DUMP=\$(ls -t $VAJRA_HOME/backups/pre-\$OLD-to-90.0.5-*.dump | head -n 1); $(restore_steps)" > "$WORK/out.log" 2>&1 ||
-    { tail -20 "$WORK/out.log"; die "restore"; }
-  deploy 90.0.2 || { tail -30 "$WORK/out.log"; die "deploy after the restore"; }
-  [[ "$(sql 'SELECT n FROM core.marker')" == 42 ]] || die "the dump was not restored"
-  [[ -z "$(sql "SELECT to_regclass('core.rehearsal')")" ]] || die "the migration is still there"; ok "90.0.2 runs on the old database"
+  local dump ids before
+  dump="$(ls -t "$VAJRA_HOME"/backups/pre-90.0.2-to-90.0.5-*.dump | head -n 1)"
+  sql "INSERT INTO core.marker VALUES (43)" >/dev/null
+  echo "restores that must change nothing"
+  before="$(docker ps -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" | sort)"
+  if restore yes 90.0.2 "$dump"; then die "restored without the word"; fi
+  if restore RESTORE 80.0.0 "$dump"; then die "restored for an unknown version"; fi
+  mkdir -p "$WORK/vps/bad"; cp "${dump%.dump}".* "$WORK/vps/bad/"
+  ids="$WORK/vps/bad/$(basename "$dump")"
+  printf x >> "$ids"
+  if restore RESTORE 90.0.2 "$ids"; then die "restored a damaged dump"; fi
+  said "hash"
+  [[ "$(docker ps -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" | sort)" == "$before" ]] || die "something was stopped"
+  ok "wrong word, unknown version, damaged dump: refused"
+  cp "$dump" "$ids"; sed -i.bak 's/^count|core.marker|1$/count|core.marker|9/' "${ids%.dump}.counts"
+  if restore RESTORE 90.0.2 "$ids"; then die "accepted wrong counts"; fi
+  said "core.marker"
+  [[ "$(sql 'SELECT count(*) FROM core.marker')" == 2 && "$(current)" == 90.0.5 ]] || die "the old database was touched"
+  [[ "$(docker inspect -f '{{.State.Running}}' "$(cid core-service)")" == true ]] || die "services were not started again"
+  ok "wrong counts: old database kept, services started again"
+
+  echo "restore over a migration"
+  restore RESTORE 90.0.2 "$dump" || { tail -30 "$WORK/out.log"; die "restore"; }
+  [[ "$(current)" == 90.0.2 && "$(sql 'SELECT n FROM core.marker')" == 42 ]] || die "the dump was not restored"
+  [[ -z "$(sql "SELECT to_regclass('core.rehearsal')")" ]] || die "the migration is still there"
+  [[ "$(sql "SELECT string_agg(datname, ' ') FROM pg_database WHERE datname LIKE 'vajra%'")" == vajra ]] || die "extra databases are left"
+  grep -q '^count|core.marker|2$' "$VAJRA_HOME"/backups/pre-restore-*.counts || die "rows written after the dump are lost"
+  ok "90.0.2 runs on the old database, newer rows are in the pre-restore dump"
 
   echo "restart postgres, as after a reboot: its container is older than the releases that are left"
   docker restart "$(cid postgres)" >/dev/null
   for _ in $(seq 1 30); do sql "SELECT 1" >/dev/null 2>&1 && break; sleep 1; done
   [[ "$(sql 'SELECT n FROM core.marker')" == 42 ]] || die "postgres did not come back"; ok "postgres is back"
+}
+
+backup_scenario() { # expects a healthy version to run
+  local b="$VAJRA_HOME/backups" before start count
+  local job="$VAJRA_HOME/current/backup.sh daily"
+  echo "daily backup"
+  vps "$job" > "$WORK/out.log" 2>&1 || { cat "$WORK/out.log"; die "daily backup"; }
+  vps "cd $b && sha256sum -c \$(ls daily-*.sha256 | tail -n 1)" >/dev/null || die "hash"
+  grep -q '^count|core.marker|1$' "$b"/daily-*.counts || die "counts"
+  [[ -z "$(vps "find $b -type f -perm /077")" ]] || die "others can read a backup"; ok "dump, counts and hash, private"
+  before="$(backups)"
+  cp "$VAJRA_HOME/current/dump.sql" "$WORK/dump.sql"
+  sed -i.bak 's/--snapshot="$SNAP"/--snapshot=bogus/' "$VAJRA_HOME/current/dump.sql"
+  if vps "$job" > "$WORK/out.log" 2>&1; then die "a failed pg_dump reported success"; fi
+  cp "$WORK/dump.sql" "$VAJRA_HOME/current/dump.sql"
+  [[ "$(backups)" == "$before" ]] || die "a failed backup left or removed files"; ok "failed pg_dump: exit 1, nothing changed"
+
+  echo "retention"
+  for d in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15; do for e in dump counts sha256; do echo x > "$b/daily-202601${d}T023000Z-v1.0.0.$e"; done; done
+  for n in pre-80.0.0-to-80.0.1 pre-90.0.2-to-90.0.3 pre-80.0.0-to-80.0.2; do for e in dump counts sha256; do echo x > "$b/$n-20260101T000000Z.$e"; done; done
+  touch -t 202601010000 "$b"/pre-80.0.0-to-80.0.1-* "$b"/pre-90.0.2-to-90.0.3-20260101*
+  vps "$job" > "$WORK/out.log" 2>&1 || die "daily backup"
+  count="$(ls "$b" | grep -c '^daily-.*dump$')"
+  [[ "$count" == 14 && ! -e "$b/daily-20260103T023000Z-v1.0.0.counts" && -e "$b/daily-20260104T023000Z-v1.0.0.dump" ]] || die "daily files: $count"
+  [[ ! -e "$b/pre-80.0.0-to-80.0.1-20260101T000000Z.dump" ]] || die "old pre-deploy dump kept"
+  [[ -e "$b/pre-80.0.0-to-80.0.2-20260101T000000Z.dump" && -e "$b/pre-90.0.2-to-90.0.3-20260101T000000Z.dump" ]] || die "removed a dump that is still needed"
+  rm -f "$b"/daily-2026010* "$b"/daily-2026011* "$b"/pre-*-20260101T*; ok "newest 14 daily, pre-deploy by age and release"
+  start=$SECONDS
+  vps "flock $VAJRA_HOME/.deploy.lock sleep 6" & sleep 1
+  vps "$job" > "$WORK/out.log" 2>&1 || die "backup after waiting"
+  (( SECONDS - start >= 5 )) || die "did not wait for the running deploy"; wait; ok "waits for a deploy"
+}
+
+pull() { PATH="$WORK/bin:$PATH" VAJRA_BACKUP_DIR="$WORK/laptop" "$REPO/scripts/pull-backups.sh" fake-vps > "$WORK/out.log" 2>&1; }
+
+pull_scenario() { # expects backup_scenario to have run
+  local b="$VAJRA_HOME/backups" newest victim
+  echo "copy to the laptop"
+  pull || { cat "$WORK/out.log"; die "first pull"; }
+  [[ "$(ls "$WORK/laptop" | grep -c '\.dump$')" == "$(ls "$b" | grep -c '\.dump$')" ]] || die "not every dump was copied"
+  [[ -z "$(find "$WORK/laptop" -type f -perm +077)" ]] || die "others can read the copies"
+  pull || die "second pull"; said "0 new"; ok "first pull copies all, second copies nothing"
+  newest="$(ls "$WORK/laptop"/daily-*.dump | tail -n 1)"; victim="$(basename "$newest")"
+  rm "$newest"; cp "$b/$victim" "$WORK/keep"; echo broken >> "$b/$victim"
+  if pull; then die "accepted a damaged file"; fi
+  [[ ! -e "$newest" ]] || die "a damaged copy was kept"
+  cp "$WORK/keep" "$b/$victim"; pull || die "pull after repair"; [[ -e "$newest" ]] || die "not copied again"; ok "damaged file refused, copied again later"
+  mkdir "$WORK/aside"; mv "$b"/pre-90.0.1-* "$WORK/aside/"; pull || die "pull"
+  ls "$WORK"/laptop/pre-90.0.1-*.dump >/dev/null || die "deleted here because the VPS deleted it"; mv "$WORK"/aside/* "$b/"; ok "a file deleted on the VPS stays here"
+  mkdir "$WORK/hidden"; mv "$b"/daily-* "$WORK/hidden/"; mkdir "$WORK/laptop-hidden"; mv "$WORK"/laptop/daily-* "$WORK/laptop-hidden/"
+  for e in dump counts sha256; do cp "$(ls "$WORK"/hidden/daily-*."$e" | tail -n 1)" "$WORK/laptop/daily-20260101T023000Z-v1.0.0.$e"; done
+  rm -f "$WORK/notified"
+  if pull; then die "old backups were not reported"; fi
+  said "36 hours"; [[ -s "$WORK/notified" ]] || die "no notification"
+  mv "$WORK"/hidden/* "$b/"; rm "$WORK"/laptop/daily-*; mv "$WORK"/laptop-hidden/* "$WORK/laptop/"; ok "too old: exit 1 and a notification"
+
+  echo "prove a backup"
+  newest="$(ls "$WORK/laptop"/daily-*.dump | tail -n 1)"
+  "$REPO/scripts/check-backup.sh" "$newest" > "$WORK/out.log" 2>&1 || { cat "$WORK/out.log"; die "check-backup"; }
+  said "^OK: "; ok "$(tail -n 1 "$WORK/out.log")"
+  mkdir "$WORK/tampered"; cp "${newest%.dump}".* "$WORK/tampered/"
+  sed -i.bak 's/^count|core.marker|1$/count|core.marker|2/' "$WORK"/tampered/*.counts
+  if "$REPO/scripts/check-backup.sh" "$WORK/tampered/$(basename "$newest")" > "$WORK/out.log" 2>&1; then die "missed a missing row"; fi
+  said "core.marker"; [[ -z "$(docker ps -aq --filter name=vajra-check-backup)" ]] || die "container left behind"; ok "one missing row is found"
 }
 
 stop_scenario() { # expects 90.0.2 to run
@@ -212,7 +302,9 @@ case "${1:-}" in
   release) release_scenarios ;;
   deploy) deploy_scenarios ;;
   restore) restore_scenario ;;
+  backup) backup_scenario ;;
+  pull) pull_scenario ;;
   stop) stop_scenario ;;
   cleanup) cleanup ;;
-  *) echo "usage: $0 setup|release|deploy|restore|stop|cleanup" >&2; exit 2 ;;
+  *) echo "usage: $0 setup|release|deploy|restore|backup|pull|stop|cleanup" >&2; exit 2 ;;
 esac

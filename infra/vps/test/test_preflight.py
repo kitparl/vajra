@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -184,6 +185,23 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(preflight.to_mib("512KiB"), 0)
         self.assertEqual(preflight.to_mib("123.4MiB"), 123)
         self.assertEqual(preflight.to_mib("1.5GiB"), 1536)
+
+
+class BackupAgeTest(unittest.TestCase):
+    def age(self, *hours_and_names):
+        with tempfile.TemporaryDirectory() as tmp:
+            for hours, name in hours_and_names:
+                path = Path(tmp) / name
+                path.write_text("x")
+                os.utime(path, (1_000_000 - hours * 3600,) * 2)
+            return preflight.last_backup(Path(tmp), now=1_000_000)
+
+    def test_newest_dump_counts(self):
+        self.assertEqual(self.age((30, "daily-a.dump"), (5, "pre-b.dump"), (1, "failed-1.0.0.log")), "5 h ago")
+
+    def test_none(self):
+        self.assertEqual(self.age(), "none")
+        self.assertEqual(preflight.last_backup(Path("/nope"), now=0), "none")
 
 
 if __name__ == "__main__":

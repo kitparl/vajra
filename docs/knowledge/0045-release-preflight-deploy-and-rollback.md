@@ -47,24 +47,7 @@ scripts/release-vps.sh <ssh-host>                          # laptop
 - **Old releases:** the running one, the two before it and the one it replaced are kept. A newer one is never removed, because it may be sent but not deployed yet.
 
 ## Restore
-Needed only to go back over a migration. **Everything written after the dump is lost**, orders and audit trail included. `deploy.sh` prints which dump belongs to the version. Run in `bash` on the VPS, after setting:
-```
-OLD=<version to go back to>
-DUMP=<the dump that deploy.sh named>
-```
-<!-- restore -->
-```
-cd "${VAJRA_HOME:-/opt/vajra}"
-set -euo pipefail
-C="docker compose -f active/infra/compose/compose.yaml --env-file .env --env-file current/versions.env"
-$C stop core-service risk-service gateway-bff signal-service ui
-$C exec -T postgres psql -U postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE vajra WITH (FORCE)' -c 'CREATE DATABASE vajra'
-$C exec -T postgres pg_restore -U postgres -d vajra --exit-on-error < "$DUMP"
-$C exec -T postgres bash -c "$(cat active/infra/postgres/init/01-roles-and-schemas.sh)"
-ln -sfn "releases/$OLD" current
-```
-<!-- end -->
-Then run `/opt/vajra/releases/$OLD/deploy.sh $OLD`. The rehearsal runs exactly this block, so change it only together with a rehearsal.
+Needed only to go back over a migration. `deploy.sh` prints the exact `restore.sh` command (0046). It replaced the manual steps that stood here.
 
 ## Rehearsal
 `infra/vps/test/rehearsal.sh setup`, `release`, `deploy`, then `cleanup`; about 11 minutes. A Linux container plays the VPS and the compose project is separate, so the laptop's own stack is not touched. Do not edit the script while it runs: bash reads it as it goes.

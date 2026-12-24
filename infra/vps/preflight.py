@@ -18,6 +18,7 @@ import socket
 import stat
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -142,6 +143,11 @@ def check_machine(facts: Facts) -> list[str]:
     return problems
 
 
+def last_backup(folder: Path, now: float) -> str:
+    times = [path.stat().st_mtime for path in folder.glob("*.dump")]
+    return f"{int((now - max(times)) // 3600)} h ago" if times else "none"
+
+
 def _run(*command: str) -> str:
     done = subprocess.run(command, capture_output=True, text=True)
     if done.returncode != 0:
@@ -210,6 +216,7 @@ def main() -> int:
     except (OSError, RuntimeError, KeyError, ValueError) as exc:
         print(f"FAIL preflight could not finish: {type(exc).__name__}: {exc}")
         return 1
+    print(f"last backup: {last_backup(args.home / 'backups', time.time())}")
     for problem in problems:
         print(f"FAIL {problem}")
     if not problems:

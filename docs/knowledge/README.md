@@ -56,6 +56,7 @@ High-level design, service responsibilities, important flows, strategies, concep
 | 0043 | Shadow catches up on entries missed during downtime | learning |
 | 0044 | Versioned images, amd64 builds and log rotation (VPS deploy part 1) | decision |
 | 0045 | Release, preflight, deploy and rollback on the VPS (VPS deploy part 2) | decision |
+| 0046 | Daily database backup, copy off the VPS and restore (VPS deploy part 3) | decision |
 
 ## Hinglish topic notes (beginner friendly)
 Numbered files above are the formal design record. The **topic folders** below explain the same ideas in simple Hinglish so that everyone can understand easily. Read them in this order if you are new.

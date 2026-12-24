@@ -3,77 +3,22 @@
 # Usage: /opt/vajra/releases/<version>/deploy.sh <version>
 # Exit 0: the version runs and passed every check. Exit 1: it does not; the last lines say what runs now.
 set -euo pipefail
-umask 077
+SELF="$(cd "$(dirname "$0")" && pwd -P)"
+. "$SELF/lib.sh"
 
-HOME_DIR="${VAJRA_HOME:-/opt/vajra}"
 TARGET="${1:?usage: deploy.sh <version>}"
-RELEASES="$HOME_DIR/releases"
-CURRENT="$HOME_DIR/current" # symlink to the release that runs
-# Compose runs from this copy. Containers keep pointing at the folder they were created from, and a release
-# folder is deleted one day; after that they could not start again, not even after a reboot.
-ACTIVE="$HOME_DIR/active"
-OWN=(core-service risk-service gateway-bff signal-service ui)
 LONG_RUNNING=(postgres kafka redis "${OWN[@]}")
 KEEP_OLDER=2 # besides the version that runs
 HEALTH_SECONDS=300
 QUOTE_SECONDS=90
 MAX_MEMORY_PERCENT=90
 
-say() { echo "$(date -u +%H:%M:%S) $*"; }
-fail() { echo "FAIL: $*" >&2; exit 1; }
-
-compose() {
-  docker compose -f "$ACTIVE/infra/compose/compose.yaml" --env-file "$HOME_DIR/.env" --env-file "$CURRENT/versions.env" "$@"
-}
-switch_to() {
-  mkdir -p "$ACTIVE"
-  cp -R "$RELEASES/$1/infra" "$ACTIVE/" # overwrites in place, so folders that are mounted stay mounted
-  chmod -R a+rX "$ACTIVE/infra"         # read inside containers by users other than root; holds no secret
-  ln -sfn "releases/$1" "$CURRENT"
-}
 record() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) from=${previous:-none} to=$TARGET result=$1 seconds=$SECONDS" >> "$HOME_DIR/history.log"; }
-missing_migrations() { # migrations in release $1 that release $2 does not have
-  LC_ALL=C comm -23 "$RELEASES/$1/migrations.txt" "$RELEASES/$2/migrations.txt"
-}
-
 restore_help() { # $1 = version to go back to
   local dump
-  dump="$(ls -t "$HOME_DIR/backups/pre-$1-to-"*.dump 2>/dev/null | head -n 1 || true)"
-  echo "To run $1 again, restore the database from before the migration first: docs/knowledge/0045, \"Restore\"."
-  echo "Everything written after that dump is lost. Dump: ${dump:-none found}"
-}
-
-dump_database() {
-  local file
-  file="$HOME_DIR/backups/pre-$previous-to-$TARGET-$(date -u +%Y%m%dT%H%M%SZ).dump"
-  mkdir -p "$HOME_DIR/backups"
-  compose up -d --no-build postgres >/dev/null 2>&1 || return 1
-  wait_healthy 60 postgres || return 1
-  if ! compose exec -T postgres pg_dump -U postgres -Fc vajra > "$file.part" ||
-     ! compose exec -T postgres pg_restore --list < "$file.part" >/dev/null; then
-    rm -f "$file.part"
-    return 1
-  fi
-  mv "$file.part" "$file"
-  say "dump: $file"
-}
-
-wait_healthy() { # $1 = seconds, then service names
-  local deadline=$((SECONDS + $1)) service id state restarts
-  shift
-  for service in "$@"; do
-    while true; do
-      id="$(compose ps -aq "$service" 2>/dev/null)" || id=""
-      state="missing"; restarts=0
-      if [[ -n "$id" ]]; then
-        read -r state restarts <<<"$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.RestartCount}}' "$id")"
-      fi
-      [[ "$state" == healthy ]] && break
-      if (( restarts >= 5 )); then say "check failed: $service keeps restarting"; return 1; fi
-      if (( SECONDS > deadline )); then say "check failed: $service is $state"; return 1; fi
-      sleep 2
-    done
-  done
+  dump="$(ls -t "$BACKUPS/pre-$1-to-"*.dump 2>/dev/null | head -n 1 || true)"
+  echo "To run $1 again, the database from before the migration must come back. Data written after it leaves the live database:"
+  echo "  $CURRENT/restore.sh $1 ${dump:-<no dump found for $1>}"
 }
 
 topics_created() {
@@ -147,11 +92,9 @@ remove_old_releases() { # only versions older than TARGET: a newer one may be se
 
 # --- before anything running is touched ---
 [[ "$TARGET" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -d "$RELEASES/$TARGET" ]] || fail "$TARGET is not in $RELEASES"
-exec 9>"$HOME_DIR/.deploy.lock"
-flock -n 9 || fail "another deploy is running"
+take_lock 0 || fail "another deploy, backup or restore is running"
 
-previous=""
-if [[ -L "$CURRENT" ]]; then previous="$(basename "$(readlink "$CURRENT")")"; fi
+previous="$(current_version)"
 for version in $previous "$TARGET"; do
   [[ -s "$RELEASES/$version/migrations.txt" ]] || fail "$RELEASES/$version is incomplete, cannot compare migrations"
 done
@@ -175,7 +118,8 @@ can_go_back=false
 if [[ -n "$previous" ]]; then
   if [[ "$previous" != "$TARGET" && -z "$(missing_migrations "$TARGET" "$previous")" &&
         -n "$(compose ps -q --status running core-service)" ]]; then can_go_back=true; fi
-  dump_database || fail "could not dump the database, nothing was changed"
+  dump="$("$SELF/backup.sh" pre-deploy "$previous" "$TARGET")" || fail "could not dump the database, nothing was changed"
+  say "dump: $dump"
 fi
 
 # --- switch ---
@@ -188,9 +132,9 @@ if start_and_check; then
   exit 0
 fi
 
-mkdir -p "$HOME_DIR/backups"
-compose logs --no-color --tail 200 > "$HOME_DIR/backups/failed-$TARGET.log" 2>&1 || true
-say "logs: $HOME_DIR/backups/failed-$TARGET.log"
+mkdir -p "$BACKUPS"
+compose logs --no-color --tail 200 > "$BACKUPS/failed-$TARGET.log" 2>&1 || true
+say "logs: $BACKUPS/failed-$TARGET.log"
 
 if [[ "$previous" == "$TARGET" ]]; then
   record failed

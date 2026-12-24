@@ -7,6 +7,7 @@ Local and deployment infrastructure. Details: `docs/knowledge/0016-database-role
 - `compose/.env.example` — every variable, with placeholders. Image tags live **only** here. Copy to `.env` (git-ignored).
 - `postgres/init/01-roles-and-schemas.sh` — one schema + one login role per service; idempotent. Tables come from each service's migrations, not here.
 - `postgres/test/role-isolation.sh` — proves no role can touch another schema or `public` (CI).
+- `vps/` — preflight and deploy scripts for the VPS, sent by `scripts/release-vps.sh`; rehearsal and tests in `vps/test/`. Details: `docs/knowledge/0045-release-preflight-deploy-and-rollback.md`.
 
 ```
 cp infra/compose/.env.example infra/compose/.env   # then change every change-me

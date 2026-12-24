@@ -85,6 +85,10 @@ jobs:
         run: scripts/check-compose-ports.sh
       - name: Own images are versioned, logs rotate
         run: scripts/check-compose-images.sh
+      - name: VPS preflight tests and script syntax
+        run: |
+          python3 -m unittest discover -s infra/vps/test
+          for script in scripts/release-vps.sh infra/vps/deploy.sh infra/vps/test/rehearsal.sh; do bash -n "$script"; done
       - name: Start Postgres
         run: scripts/compose.sh up -d --wait postgres
       - name: Role isolation test

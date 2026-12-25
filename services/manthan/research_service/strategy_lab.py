@@ -1,16 +1,19 @@
-"""Strategy Lab: judge a fixed list of strategies on production history by rules set before any result (0051).
+"""Strategy Lab: judge a fixed list of strategies on production history by rules set before any result (0051, 0052).
 
 Run inside the container:
   python -m research_service.strategy_lab develop
+  python -m research_service.strategy_lab long-history
   python -m research_service.strategy_lab open-locked <strategy> <mode>
 """
 
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from math import sqrt
 from statistics import fmean, stdev
+from typing import Any
 
 from vajra_common.db import create_engine_from
 from vajra_common.settings import DatabaseSettings
@@ -21,15 +24,19 @@ from research_service.bars import to_bars
 from research_service.delta_history import SYMBOLS
 from research_service.history_store import HistoryStore
 from research_service.lab_store import LabStore, StrategyRun
+from research_service.long_history import FIRST_RATE, FUNDING_STEP, LONG_HISTORY, WARM_UP_START
 from research_service.model_registry import code_hash
 from research_service.target_backtest import Costs, LabResult, MissingFunding, run_targets
 
 Period = tuple[datetime, datetime]
 DEVELOPMENT: Period = (datetime(2024, 9, 1, tzinfo=UTC), datetime(2026, 6, 25, tzinfo=UTC))
 LOCKED: Period = (datetime(2026, 6, 25, tzinfo=UTC), datetime(2026, 12, 25, tzinfo=UTC))
+OPENING_PHASES = ("development", "long_history")  # the newest run of either must have passed
 PARTS = 4
 MIN_GOOD_PARTS = 3
 MIN_STANDARD_ERRORS = 2
+ASSUMED_FUNDING = Decimal("0.01")  # percent per 8 hours, for longs before the first real rate
+_HOUR = timedelta(hours=1)
 
 
 class LabRefused(Exception):
@@ -62,8 +69,12 @@ def candidates() -> list[TargetStrategy]:
 
 def _together(results: Results) -> list[float]:
     """Daily net of half the money in each symbol, in date order."""
-    days: list[date] = sorted({day for result in results.values() for day in result.daily})
-    return [fmean(result.daily.get(day, 0.0) for result in results.values()) for day in days]
+    return _average({symbol: result.daily for symbol, result in results.items()})
+
+
+def _average(daily: Mapping[str, Mapping[date, float]]) -> list[float]:
+    days = sorted({day for values in daily.values() for day in values})
+    return [fmean(values.get(day, 0.0) for values in daily.values()) for day in days]
 
 
 def _parts(daily: Sequence[float]) -> list[float]:
@@ -104,6 +115,13 @@ def judge_development(normal: Results, doubled: Results) -> Judgement:
     )
 
 
+def judge_long_history(normal: Results, doubled: Results, benchmark: Mapping[str, Mapping[date, float]]) -> Judgement:
+    """The development rules, and better for its swings than always being long: prices rose a lot in those years."""
+    score, always = _standard_errors(_together(normal)), _standard_errors(_average(benchmark))
+    better = Check("better score than always long", score > always, f"{score:.2f} against {always:.2f}")
+    return Judgement([*judge_development(normal, doubled).checks, better])
+
+
 def judge_locked(normal: Results, doubled: Results) -> Judgement:
     net, doubled_net = sum(_together(normal)), sum(_together(doubled))
     return Judgement(
@@ -120,6 +138,91 @@ def develop(history: HistoryStore, store: LabStore, code: str) -> list[StrategyR
     return [_run(history, store, strategy, "development", code) for strategy in candidates()]
 
 
+def long_history(history: HistoryStore, store: LabStore, code: str) -> list[StrategyRun]:
+    """Judge momentum, unchanged, on the years before Delta's history and record both tries."""
+    start, end = LONG_HISTORY
+    bars, rates = {}, {}
+    for symbol in SYMBOLS:
+        bars[symbol] = list(history.daily(symbol, WARM_UP_START, end))
+        rates[symbol] = history.funding_8h(symbol, start, end)
+        expected_rates = (end - FIRST_RATE[symbol]) // FUNDING_STEP + 1
+        if len(bars[symbol]) != (end - WARM_UP_START).days or len(rates[symbol]) != expected_rates:
+            raise LabRefused(f"{symbol} long history is incomplete: run research_service.long_history first")
+    return [_run_long_history(store, s, bars, rates, code) for s in candidates() if isinstance(s, Momentum)]
+
+
+def _run_long_history(
+    store: LabStore,
+    strategy: TargetStrategy,
+    bars: Mapping[str, Sequence[Candle]],
+    rates: Mapping[str, Mapping[datetime, Decimal]],
+    code: str,
+) -> StrategyRun:
+    start, end = LONG_HISTORY
+    normal, doubled, market, benchmark = {}, {}, {}, {}
+    for symbol in SYMBOLS:
+        paid = hourly_funding(rates[symbol], start, end, ASSUMED_FUNDING)
+        free = hourly_funding(rates[symbol], start, end, Decimal(0))
+        in_range = [bar for bar in bars[symbol] if bar.open_time >= start]
+        normal[symbol], doubled[symbol] = (
+            _worse_days(*(run_targets(bars[symbol], strategy, funding, costs, start, end) for funding in (paid, free)))
+            for costs in (Costs(), Costs().doubled())
+        )
+        market[symbol] = _buy_and_hold(in_range)
+        benchmark[symbol] = always_long(in_range, paid)
+    judgement = judge_long_history(normal, doubled, benchmark)
+    metrics = _metrics(normal, doubled, market, judgement) | {
+        "always_long_standard_errors": _standard_errors(_average(benchmark))
+    }
+    params = _params(strategy) | {"assumed_funding_pct_8h": str(ASSUMED_FUNDING)}
+    return store.record(
+        strategy.name, strategy.mode, "long_history", LONG_HISTORY, params, metrics, judgement.passed, code
+    )
+
+
+def hourly_funding(
+    rates: Mapping[datetime, Decimal], start: datetime, end: datetime, assumed: Decimal
+) -> dict[datetime, Decimal]:
+    """Rate of every hour in [start, end); a rate covers the 8 hours before its time.
+
+    Hours before the first rate get `assumed`. A hole after it stays a hole, so a run over it stops.
+    """
+    if not rates:
+        return {}
+    hours = {}
+    at, first_covered = start, min(rates) - FUNDING_STEP
+    while at < min(first_covered, end):
+        hours[at] = assumed
+        at += _HOUR
+    for paid_at, rate in rates.items():
+        for back in range(1, FUNDING_STEP // _HOUR + 1):
+            if start <= paid_at - back * _HOUR < end:
+                hours[paid_at - back * _HOUR] = rate
+    return hours
+
+
+def _worse_days(first: LabResult, second: LabResult) -> LabResult:
+    """The lower result of every day of two runs that differ in assumed funding only: longs pay, shorts get nothing.
+
+    Works for daily bars, where one position is held all day.
+    """
+    daily = {day: min(net, second.daily[day]) for day, net in first.daily.items()}
+    net = sum(daily.values())
+    return replace(first, daily=daily, net=net, funding=first.gross - first.fees - first.slippage - net)
+
+
+def always_long(bars: Sequence[Candle], funding: Mapping[datetime, Decimal]) -> dict[date, float]:
+    """Daily net of the same fixed size long every day: pays funding, but no trading costs."""
+    daily = {}
+    for bar in bars:
+        hours = [bar.open_time + h * _HOUR for h in range(24)]
+        if missing := [at for at in hours if at not in funding]:
+            raise MissingFunding(f"no funding rate for {missing[0].isoformat()}")
+        paid = float(sum(funding[at] for at in hours)) / 100 / (FUNDING_STEP // _HOUR)
+        daily[bar.open_time.date()] = float(bar.close / bar.open - 1) - paid
+    return daily
+
+
 def open_locked(history: HistoryStore, store: LabStore, name: str, mode: str, code: str) -> StrategyRun:
     """The only look at the locked period this strategy ever gets."""
     strategy = next((s for s in candidates() if (s.name, s.mode) == (name, mode)), None)
@@ -127,13 +230,14 @@ def open_locked(history: HistoryStore, store: LabStore, name: str, mode: str, co
         raise LabRefused(f"unknown strategy: {name} {mode}")
     if store.latest(name, mode, "locked") is not None:
         raise LabRefused(f"{name} {mode} has already opened the locked period")
-    found = store.latest(name, mode, "development")
-    if found is None:
+    found = [run for phase in OPENING_PHASES if (run := store.latest(name, mode, phase)) is not None]
+    if not found:
         raise LabRefused(f"{name} {mode} has no development run")
-    if not found.passed:
-        raise LabRefused(f"{name} {mode} did not pass development")
-    if found.code_hash != code:
-        raise LabRefused("the code has changed since the development run: run develop again")
+    passed = [run for run in found if run.passed]
+    if not passed:
+        raise LabRefused(f"{name} {mode} did not pass: {', '.join(run.phase for run in found)}")
+    if code not in {run.code_hash for run in passed}:
+        raise LabRefused(f"the code has changed since the {passed[0].phase} run: run it again")
     _require_history(history, LOCKED)
     return _run(history, store, strategy, "locked", code)
 
@@ -157,15 +261,22 @@ def _run(history: HistoryStore, store: LabStore, strategy: TargetStrategy, phase
         doubled[symbol] = run_targets(bars, strategy, funding, Costs().doubled(), start, end)
         market[symbol] = _buy_and_hold([b for b in bars if b.open_time >= start])
     judgement = judge(normal, doubled)
-    metrics = {
+    metrics = _metrics(normal, doubled, market, judgement)
+    return store.record(strategy.name, strategy.mode, phase, period, _params(strategy), metrics, judgement.passed, code)
+
+
+def _params(strategy: TargetStrategy) -> dict[str, Any]:
+    return {"bar_hours": strategy.bar // _HOUR, "history": strategy.history}
+
+
+def _metrics(normal: Results, doubled: Results, market: Mapping[str, float], judgement: Judgement) -> dict[str, Any]:
+    return {
         "symbols": {s: {k: v for k, v in asdict(r).items() if k != "daily"} for s, r in normal.items()},
         "doubled_costs_net": {s: r.net for s, r in doubled.items()},
-        "buy_and_hold": market,
+        "buy_and_hold": dict(market),
         "standard_errors": _standard_errors(_together(normal)),
         "checks": [asdict(check) for check in judgement.checks],
     }
-    params = {"bar_hours": strategy.bar // timedelta(hours=1), "history": strategy.history}
-    return store.record(strategy.name, strategy.mode, phase, period, params, metrics, judgement.passed, code)
 
 
 def _buy_and_hold(bars: Sequence[Candle]) -> float:
@@ -195,6 +306,8 @@ def main(args: Sequence[str]) -> int:
         match list(args):
             case ["develop"]:
                 _print(develop(history, store, code))
+            case ["long-history"]:
+                _print(long_history(history, store, code))
             case ["open-locked", name, mode]:
                 _print([open_locked(history, store, name, mode, code)])
             case _:

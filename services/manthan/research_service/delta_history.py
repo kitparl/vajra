@@ -1,6 +1,6 @@
 """Read-only client for Delta Exchange India's public production candles.
 
-The only place in the repo that knows a production address (0050). It sends no API key and can only read candles.
+The only place in the repo that knows its address (0050). It sends no API key and can only read candles.
 """
 
 import json
@@ -13,21 +13,14 @@ from typing import Any
 import httpx2
 from vajra_strategies import Candle
 
+from research_service.public_data import BadHistory, checked_candle, get_with_retries
+
 SYMBOLS = ("BTCUSD", "ETHUSD")
 _BASE_URL = "https://api.india.delta.exchange"
 _PATH = "/v2/history/candles"
-_RETRY_WAITS = (1.0, 2.0, 4.0)
 _MINUTE = timedelta(minutes=1)
 _DAY = timedelta(days=1)
 _HOUR = timedelta(hours=1)
-
-
-class HistoryUnavailable(Exception):
-    """Delta could not be reached or refused the request."""
-
-
-class BadHistory(Exception):
-    """Delta answered, but the candles of that day cannot be trusted."""
 
 
 class DeltaHistoryClient:
@@ -81,20 +74,7 @@ class DeltaHistoryClient:
         self._http.close()
 
     def _get(self, params: dict[str, str]) -> httpx2.Response:
-        for wait in (*_RETRY_WAITS, None):
-            try:
-                response = self._http.get(_PATH, params=params)
-            except httpx2.TransportError as error:
-                problem = f"Delta unreachable: {error}"
-            else:
-                if response.status_code == 200:
-                    return response
-                problem = f"Delta returned {response.status_code}"
-                if response.status_code != 429 and response.status_code < 500:
-                    break
-            if wait is not None:
-                self._sleep(wait)
-        raise HistoryUnavailable(problem)
+        return get_with_retries(self._http, _PATH, params, "Delta", self._sleep)
 
 
 def _rows(body: str) -> list[dict[str, Any]]:
@@ -133,9 +113,4 @@ def _candle(row: dict[str, Any]) -> Candle:
     opened = int(row["time"])
     if opened % 60:
         raise ValueError(f"candle not on a full minute: {opened}")
-    prices = [Decimal(row[name]) for name in ("open", "high", "low", "close")]
-    volume = Decimal(row["volume"])
-    open_, high, low, close = prices
-    if low <= 0 or low != min(prices) or high != max(prices) or volume < 0:
-        raise ValueError(f"impossible candle at {opened}: {row}")
-    return Candle(datetime.fromtimestamp(opened, UTC), open_, high, low, close, volume)
+    return checked_candle(opened, *(row[name] for name in ("open", "high", "low", "close", "volume")))

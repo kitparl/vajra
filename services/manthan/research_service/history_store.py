@@ -30,16 +30,25 @@ class Coverage:
 
 
 class HistoryStore:
-    """Tables research.market_candle and research.funding_rate: production data, never for paper or live trading."""
+    """Tables market_candle, funding_rate (Delta), daily_candle and funding_rate_8h (long history) of schema research.
+
+    Production data for research only, never for paper or live trading.
+    """
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
     def add_day(self, symbol: str, candles: Sequence[Candle]) -> int:
         """All or nothing; candles already stored stay as they are. Returns how many were new."""
+        return self._add_candles("market_candle", symbol, candles)
+
+    def add_daily(self, symbol: str, candles: Sequence[Candle]) -> int:
+        return self._add_candles("daily_candle", symbol, candles)
+
+    def _add_candles(self, table: str, symbol: str, candles: Sequence[Candle]) -> int:
         columns = ("open", "high", "low", "close", "volume")
         sql = text(
-            f"insert into research.market_candle (symbol, open_time, {', '.join(columns)}) "
+            f"insert into research.{table} (symbol, open_time, {', '.join(columns)}) "
             "select :symbol, * from unnest(cast(:open_time as timestamptz[]), "
             f"{', '.join(f'cast(:{c} as numeric[])' for c in columns)}) on conflict do nothing"
         )
@@ -60,9 +69,34 @@ class HistoryStore:
             for row in conn.execute(sql, {"symbol": symbol, "start": start, "end": end}):
                 yield Candle(*row)
 
-    def add_funding(self, symbol: str, rates: Sequence[tuple[datetime, Decimal]]) -> int:
+    def daily(self, symbol: str, start: datetime, end: datetime) -> Iterator[Candle]:
+        """Daily candles opening in [start, end), ascending."""
         sql = text(
-            "insert into research.funding_rate (symbol, open_time, rate_pct_8h) select :symbol, * from "
+            "select open_time, open, high, low, close, volume from research.daily_candle "
+            "where symbol = :symbol and open_time >= :start and open_time < :end order by open_time"
+        )
+        with self._engine.connect() as conn:
+            for opened, *values in conn.execute(sql, {"symbol": symbol, "start": start, "end": end}):
+                yield Candle(opened.astimezone(UTC), *values)
+
+    def add_funding_8h(self, symbol: str, rates: Sequence[tuple[datetime, Decimal]]) -> int:
+        return self._add_rates("funding_rate_8h", "funding_time", symbol, rates)
+
+    def funding_8h(self, symbol: str, start: datetime, end: datetime) -> dict[datetime, Decimal]:
+        """Rates in percent with a funding time in (start, end]: each one pays for the 8 hours before it."""
+        sql = text(
+            "select funding_time, rate_pct_8h from research.funding_rate_8h "
+            "where symbol = :symbol and funding_time > :start and funding_time <= :end order by funding_time"
+        )
+        with self._engine.connect() as conn:
+            return {at: rate for at, rate in conn.execute(sql, {"symbol": symbol, "start": start, "end": end})}
+
+    def add_funding(self, symbol: str, rates: Sequence[tuple[datetime, Decimal]]) -> int:
+        return self._add_rates("funding_rate", "open_time", symbol, rates)
+
+    def _add_rates(self, table: str, time: str, symbol: str, rates: Sequence[tuple[datetime, Decimal]]) -> int:
+        sql = text(
+            f"insert into research.{table} (symbol, {time}, rate_pct_8h) select :symbol, * from "
             "unnest(cast(:times as timestamptz[]), cast(:rates as numeric[])) on conflict do nothing"
         )
         params = {"symbol": symbol, "times": [at for at, _ in rates], "rates": [rate for _, rate in rates]}

@@ -8,6 +8,8 @@ status: current
 
 # Strategy Lab part 2: seven tries compared, none passed
 
+> Later: 0052 judged momentum on older data and lets a pass there open the locked period too.
+
 ## Why
 SMA 20/60 has no edge after costs (0050). Before training more models on it, we compared four simple kinds of strategy on production data, with rules fixed before any result was seen.
 

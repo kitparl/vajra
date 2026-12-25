@@ -6,7 +6,8 @@ from typing import Any
 
 import httpx2
 import pytest
-from research_service.delta_history import BadHistory, DeltaHistoryClient, HistoryUnavailable
+from research_service.delta_history import DeltaHistoryClient
+from research_service.public_data import BadHistory, HistoryUnavailable
 
 SERVICES = Path(__file__).resolve().parents[2]
 DAY = date(2025, 3, 1)
@@ -175,15 +176,22 @@ def test_bad_funding_is_refused(rows: list[dict[str, Any]]) -> None:
         _answer(*rows).funding("BTCUSD", DAY, 1)
 
 
-def test_production_host_only_in_the_history_client() -> None:
-    """0050: nothing that trades may ever know the production address."""
+@pytest.mark.parametrize(
+    ("host", "client"),
+    [
+        ("india.delta.exchange", "delta_history.py"),
+        ("exchange.coinbase.com", "long_history.py"),
+        ("binance.com", "long_history.py"),
+    ],
+)
+def test_public_data_host_only_in_its_history_client(host: str, client: str) -> None:
+    """0050, 0052: nothing that trades may ever know a production address."""
     found = [
         path.relative_to(SERVICES).as_posix()
         for pattern in ("*.py", "*.java", "*.yml", "*.yaml", "*.properties")
         for service in SERVICES.iterdir()
         if service.is_dir() and not service.name.startswith(".")
         for path in service.rglob(pattern)
-        if not {"tests", "test", "target", ".venv"} & set(path.parts)
-        and "india.delta.exchange" in path.read_text(encoding="utf-8")
+        if not {"tests", "test", "target", ".venv"} & set(path.parts) and host in path.read_text(encoding="utf-8")
     ]
-    assert found == ["manthan/research_service/delta_history.py"]
+    assert found == [f"manthan/research_service/{client}"]

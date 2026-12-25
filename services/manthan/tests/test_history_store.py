@@ -4,8 +4,11 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi.testclient import TestClient
 from research_service.history_store import Gap, HistoryStore
+from research_service.lab_store import LabStore
 from research_service.main import create_app
 from research_service.settings import ResearchSettings
 from sqlalchemy import Engine, text
@@ -31,6 +34,8 @@ def engine(settings: DatabaseSettings) -> Iterator[Engine]:
     with eng.begin() as conn:
         conn.execute(text("delete from research.market_candle"))
         conn.execute(text("delete from research.funding_rate"))
+        conn.execute(text("delete from research.daily_candle"))
+        conn.execute(text("delete from research.funding_rate_8h"))
     yield eng
     eng.dispose()
 
@@ -114,6 +119,50 @@ def test_funding_is_stored_once_and_missing_hours_are_counted(engine: Engine) ->
     assert store.funding("BTCUSD", T0 + timedelta(hours=1), T0 + timedelta(hours=25)) == {rates[1][0]: rates[1][1]}
     coverage = store.coverage("BTCUSD")
     assert (coverage.funding_hours, coverage.missing_funding_hours) == (3, 23)
+
+
+def _day(day: int) -> Candle:
+    price = Decimal(100 + day)
+    return Candle(T0 + timedelta(days=day), price, price, price, price, Decimal("0.5"))
+
+
+def test_daily_candles_are_kept_apart_from_minutes(engine: Engine) -> None:
+    store = HistoryStore(engine)
+
+    assert store.add_daily("BTCUSD", [_day(1), _day(0), _day(2)]) == 3
+    assert store.add_daily("BTCUSD", [_day(0), _day(3)]) == 1
+
+    assert list(store.daily("BTCUSD", T0, T0 + timedelta(days=2))) == [_day(0), _day(1)]
+    assert list(store.daily("ETHUSD", T0, T0 + timedelta(days=2))) == []
+    assert store.coverage("BTCUSD").candles == 0
+
+
+def test_8h_funding_belongs_to_the_hours_before_it(engine: Engine) -> None:
+    store = HistoryStore(engine)
+    rates = [(T0 + timedelta(hours=8 * i), Decimal(rate)) for i, rate in enumerate(("0.01", "-0.02", "0.03", "0.04"))]
+
+    assert store.add_funding_8h("BTCUSD", rates) == 4
+    assert store.add_funding_8h("BTCUSD", rates) == 0
+
+    # the rate at the start pays for the hours before the start, the rate at the end for the last hours
+    assert store.funding_8h("BTCUSD", T0, T0 + timedelta(hours=16)) == dict(rates[1:3])
+
+
+def test_long_history_migration_down_and_up_keeps_recorded_tries(engine: Engine, settings: DatabaseSettings) -> None:
+    lab = LabStore(engine)
+    before = lab.count()
+    lab.record("momentum", "long_only", "long_history", (T0, T0), {}, {}, False, "code")
+    config = Config(str(SERVICE_ROOT / "alembic.ini"))
+    config.attributes["settings"] = settings
+
+    try:
+        command.downgrade(config, "0007")
+        assert lab.count() == before + 1
+        with pytest.raises(IntegrityError):
+            lab.record("momentum", "long_only", "long_history", (T0, T0), {}, {}, False, "code")
+    finally:
+        command.upgrade(config, "head")
+    lab.record("momentum", "long_only", "long_history", (T0, T0), {}, {}, False, "code")
 
 
 def test_history_endpoint(engine: Engine, settings: DatabaseSettings) -> None:

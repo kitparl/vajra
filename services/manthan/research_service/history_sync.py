@@ -13,8 +13,9 @@ from datetime import UTC, date, datetime, timedelta
 from vajra_common.db import create_engine_from
 from vajra_common.settings import DatabaseSettings
 
-from research_service.delta_history import SYMBOLS, BadHistory, DeltaHistoryClient, HistoryUnavailable
+from research_service.delta_history import SYMBOLS, DeltaHistoryClient
 from research_service.history_store import HistoryStore
+from research_service.public_data import BadHistory, HistoryUnavailable
 
 FIRST_DAY = date(2024, 2, 15)  # the first day both symbols have full 1-minute candles from
 FIRST_FUNDING_DAY = date(2024, 9, 1)  # start of the Strategy Lab's development period

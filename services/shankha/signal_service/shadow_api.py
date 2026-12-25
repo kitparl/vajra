@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Query, Request
 
 from signal_service.drift import DRIFT_WINDOW, drift_report
+from signal_service.model_comparison import MIN_DAYS, MIN_DISAGREEMENTS, compare
 from signal_service.shadow_book import ShadowState, ShadowStore
 
 _EMPTY_GROUP: dict[str, Any] = {"trades": 0, "net_pnl": "0", "fees": "0", "win_rate": None}
@@ -91,9 +92,31 @@ def shadow_router() -> APIRouter:
             "features": [{"name": f.name, "psi": f.psi, "status": f.status} for f in report.features],
         }
 
+    @router.get("/comparison")
+    def comparison(request: Request) -> dict[str, Any]:
+        champion: ShadowState = request.app.state.shadow
+        challenger: ShadowState = request.app.state.challenger
+        store: ShadowStore = request.app.state.shadow_store
+        first, second = champion.model, challenger.model
+        pairs = store.pairs(first.name, first.version, second.version) if first and second else []
+        result = compare(pairs, datetime.now(UTC))
+        return {
+            "champion": _model_json(champion),
+            "challenger": _model_json(challenger),
+            "verdict": result.verdict,
+            "days": result.days,
+            "pairs": result.pairs,
+            "disagreements": result.disagreements,
+            "champion_net": str(result.champion_net),
+            "challenger_net": str(result.challenger_net),
+            "difference": str(result.difference),
+            "needed": {"days": MIN_DAYS, "disagreements": MIN_DISAGREEMENTS},
+        }
+
     @router.get("/decisions")
     def decisions(request: Request, limit: Annotated[int, Query(ge=1, le=200)] = 50) -> list[dict[str, Any]]:
         store: ShadowStore = request.app.state.shadow_store
+        challenger = request.app.state.challenger.model
         return [
             {
                 "model_version": row["model_version"],
@@ -106,7 +129,7 @@ def shadow_router() -> APIRouter:
                 "exit_price": _text(row["exit_price"]),
                 "net_pnl": _text(row["net_pnl"]),
             }
-            for row in store.decisions(limit)
+            for row in store.decisions(limit, hide_version=challenger.version if challenger else None)
         ]
 
     return router

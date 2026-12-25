@@ -202,10 +202,13 @@ services:
       CORE_BASE_URL: http://core-service:8081
       SHADOW_MODEL: ${SHADOW_MODEL:-disabled}
       SHADOW_MODEL_DIR: /models/shadow
+      CHALLENGER_MODEL: ${CHALLENGER_MODEL:-disabled}
+      CHALLENGER_MODEL_DIR: /models/challenger
       PAPER_MODEL: ${PAPER_MODEL:-disabled}
       PAPER_MODEL_MANIFEST_SHA256: ${PAPER_MODEL_MANIFEST_SHA256:-}
     volumes:
       - "${SHADOW_MODEL_HOST_DIR:-../../models/shadow}:/models/shadow:ro"
+      - "${CHALLENGER_MODEL_HOST_DIR:-../../models/challenger}:/models/challenger:ro"
       - "${PAPER_MODEL_HOST_DIR:-../../models/paper}:/models/paper:ro"
     depends_on: { postgres: { condition: service_healthy } }
     mem_limit: 256m

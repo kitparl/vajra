@@ -13,6 +13,7 @@
 | `06-promotion-gate.md` | Promotion gate: checklist, manual promote, shadow se paper |
 | `07-drift-monitoring.md` | Drift: kya aaj ka data training jaisa hai? PSI, ok/warn/alert, sirf chetavni |
 | `08-paper-regime-filter.md` | Promoted model kab BUY rokta hai, SELL aur audit kaise chalte hain |
+| `09-champion-vs-challenger.md` | Do models ek hi trades par: kaun behtar, aur jaldi faisla kyun nahi |
 
 ## Ek line me saar
 **Seekhna offline hota hai, live trading me sirf freeze kiya hua model chalta hai.** Model khud ko production me edit nahi karta.

@@ -5,7 +5,7 @@ Fills follow `run_backtest`: entry and exit at the next candle's open with adver
 """
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, fields, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -18,6 +18,7 @@ from vajra_strategies.features import entry_features, history_needed
 from vajra_strategies.fills import entry_price, exit_price, trade_pnl
 
 from signal_service.drift import DRIFT_WINDOW, DriftReport, drift_report
+from signal_service.model_comparison import Pair
 from signal_service.shadow_model import ShadowModel
 
 OPEN = "open"
@@ -32,7 +33,10 @@ _MAX_REASON = 200
 
 @dataclass(frozen=True)
 class ShadowState:
-    """What start-up loaded. enabled is the SHADOW_MODEL switch; model is None when shadow is not running."""
+    """What start-up loaded for the champion or the challenger.
+
+    enabled is its .env switch; model is None when it is not running.
+    """
 
     enabled: bool
     model: ShadowModel | None
@@ -91,14 +95,16 @@ class ShadowStore:
             row = conn.execute(sql, {"n": model_name, "v": model_version, "s": symbol}).first()
         return ShadowDecision(*row) if row else None
 
-    def retire_open_of_other_versions(self, model_name: str, current_version: int, symbol: str) -> int:
-        """Mark open rows left by an older model version as model_replaced; returns how many rows changed."""
+    def retire_open_of_other_versions(self, model_name: str, keep_versions: Collection[int], symbol: str) -> int:
+        """Mark open rows of versions that no longer run as model_replaced; returns how many rows changed."""
         sql = text(
             "update signal.shadow_decision set status = :replaced "
-            "where model_name = :n and model_version <> :v and symbol = :s and status = 'open'"
+            "where model_name = :n and model_version <> all(:keep) and symbol = :s and status = 'open'"
         )
         with self._engine.begin() as conn:
-            result = conn.execute(sql, {"replaced": MODEL_REPLACED, "n": model_name, "v": current_version, "s": symbol})
+            result = conn.execute(
+                sql, {"replaced": MODEL_REPLACED, "n": model_name, "keep": list(keep_versions), "s": symbol}
+            )
         return result.rowcount
 
     def flat_since(self, model_name: str, model_version: int, symbol: str) -> datetime | None:
@@ -178,15 +184,29 @@ class ShadowStore:
         with self._engine.connect() as conn:
             return [row[0] for row in conn.execute(sql, {"n": model_name, "v": model_version, "limit": limit})]
 
-    def decisions(self, limit: int) -> list[dict[str, Any]]:
-        """Newest first, across every model version."""
+    def pairs(self, model_name: str, champion_version: int, challenger_version: int) -> list[Pair]:
+        """Trades closed for both versions, oldest first. Anything only one of them has is not comparable."""
+        sql = text(
+            "select a.decision_time, a.would_allow, a.net_pnl, b.would_allow, b.net_pnl "
+            "from signal.shadow_decision a join signal.shadow_decision b "
+            "on b.model_name = a.model_name and b.symbol = a.symbol and b.decision_time = a.decision_time "
+            "where a.model_name = :n and a.model_version = :champion and b.model_version = :challenger "
+            "and a.status = 'closed' and b.status = 'closed' order by a.decision_time"
+        )
+        params = {"n": model_name, "champion": champion_version, "challenger": challenger_version}
+        with self._engine.connect() as conn:
+            return [Pair(*row) for row in conn.execute(sql, params)]
+
+    def decisions(self, limit: int, hide_version: int | None = None) -> list[dict[str, Any]]:
+        """Newest first, across every model version except `hide_version` (it repeats the champion's trades)."""
         sql = text(
             "select model_version, decision_time, probability, would_allow, status, reason, "
             "entry_price, exit_price, net_pnl from signal.shadow_decision "
+            "where model_version is distinct from cast(:hide as integer) "
             "order by decision_time desc, created_at desc limit :limit"
         )
         with self._engine.connect() as conn:
-            return [dict(row._mapping) for row in conn.execute(sql, {"limit": limit})]
+            return [dict(row._mapping) for row in conn.execute(sql, {"limit": limit, "hide": hide_version})]
 
 
 class ShadowBook:

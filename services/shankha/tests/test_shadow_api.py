@@ -234,3 +234,53 @@ def test_drift_endpoint_when_shadow_off(client: TestClient, engine: Engine) -> N
 
     assert body["model"]["loaded"] is False
     assert (body["status"], body["samples"], body["features"]) == ("no_reference", 0, [])
+
+
+# --- champion vs challenger ----------------------------------------------------------------------
+
+
+def _both_loaded(client: TestClient, fake_model: Any) -> None:
+    client.app.state.shadow = _loaded(fake_model)  # type: ignore[attr-defined]
+    client.app.state.challenger = ShadowState(enabled=True, model=fake_model(version=2), reason=None)  # type: ignore[attr-defined]
+
+
+def test_comparison_counts_only_trades_closed_for_both(client: TestClient, engine: Engine, fake_model: Any) -> None:
+    _seed(engine, 0, version=1, allow=False, net="2")
+    _seed(engine, 0, version=2, allow=True, net="2")
+    _seed(engine, 1, version=1, allow=True, net="-1")
+    _seed(engine, 1, version=2, allow=True, net="-1")
+    _seed(engine, 2, version=1, allow=True, net="50")  # the challenger never saw it
+    _seed(engine, 3, version=1, allow=True, net="50")
+    _seed(engine, 3, version=2, allow=False, status="open")
+    _seed(engine, 4, version=1, allow=True, net="50")
+    _seed(engine, 4, version=2, allow=None, status="error")
+    _seed(engine, 5, version=1, allow=True, net="50")
+    _seed(engine, 5, version=3, allow=False, net="50")  # another version
+    _both_loaded(client, fake_model)
+
+    body = client.get("/api/v1/shadow/comparison").json()
+
+    assert (body["champion"]["version"], body["challenger"]["version"]) == (1, 2)
+    assert (body["pairs"], body["disagreements"]) == (2, 1)
+    assert [Decimal(body[k]) for k in ("champion_net", "challenger_net", "difference")] == [-1, 1, 2]
+    assert body["verdict"] == "not_enough_data"
+    assert body["needed"] == {"days": 14, "disagreements": 30}
+
+
+def test_comparison_without_challenger(client: TestClient, engine: Engine, fake_model: Any) -> None:
+    _seed(engine, 0, allow=True, net="2")
+    client.app.state.shadow = _loaded(fake_model)  # type: ignore[attr-defined]
+
+    body = client.get("/api/v1/shadow/comparison").json()
+
+    assert body["challenger"] == {"name": None, "version": None, "loaded": False, "reason": None}
+    assert (body["verdict"], body["pairs"], body["difference"]) == ("not_enough_data", 0, "0")
+
+
+def test_challenger_rows_stay_out_of_decisions_and_summary(client: TestClient, engine: Engine, fake_model: Any) -> None:
+    for version in (1, 2, 3):
+        _seed(engine, version, version=version, allow=True, net="1", fees="0.1")
+    _both_loaded(client, fake_model)
+
+    assert [d["model_version"] for d in client.get("/api/v1/shadow/decisions").json()] == [3, 1]
+    assert client.get("/api/v1/shadow/summary").json()["counts"]["decisions"] == 1

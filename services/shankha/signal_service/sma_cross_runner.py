@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -33,6 +34,15 @@ def _closed(candles: Sequence[Candle], now: datetime) -> list[Candle]:
     return [c for c in candles[:-1] if c.open_time + CANDLE_LENGTH <= now]
 
 
+@dataclass
+class _Shadow:
+    """One shadow book with its own alert throttle, so one failing model never hides the other's alert."""
+
+    role: str
+    book: ShadowBook
+    last_alert: datetime | None = None
+
+
 class SmaCrossRunner:
     """Runs SmaCross on final 1m candles (never the newest stored one); one signal per candle."""
 
@@ -47,6 +57,7 @@ class SmaCrossRunner:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         book: ShadowBook | None = None,
         paper: PaperState | None = None,
+        challenger: ShadowBook | None = None,
     ) -> None:
         self._log = signal_log
         self._publisher = publisher
@@ -58,7 +69,9 @@ class SmaCrossRunner:
         self._book = book
         self._paper = paper if trading_mode == "PAPER" and paper and paper.enabled else None
         self._last_paper_alert: datetime | None = None
-        self._last_shadow_alert: datetime | None = None
+        self._shadows = [
+            _Shadow(role, b) for role, b in (("shadow", book), ("challenger", challenger)) if b is not None
+        ]
         self._last_drift_check: datetime | None = None
         self._last_drift_alert: datetime | None = None
 
@@ -81,7 +94,8 @@ class SmaCrossRunner:
             log.warning("stale candles, newest final candle opened at %s", last.open_time)
             return
         await self._signal_step(closed, position, now)
-        await self._shadow_step(now, last.open_time)
+        for shadow in self._shadows:
+            await self._shadow_step(shadow, now, last.open_time)
         self._drift_step(now)
 
     async def _signal_step(self, closed: Sequence[Candle], position: int, now: datetime) -> None:
@@ -166,31 +180,28 @@ class SmaCrossRunner:
         except Exception:
             log.exception("could not store PAPER_FILTER_ERROR alert")
 
-    def _shadow_start(self, now: datetime) -> datetime:
+    def _shadow_start(self, book: ShadowBook, now: datetime) -> datetime:
         """Feature history, and after downtime every candle the book has not checked yet (max MAX_SHADOW_HISTORY)."""
-        assert self._book is not None
         start = now - (history_needed(self._strategy.slow) + EXTRA_CANDLES) * CANDLE_LENGTH
-        resume = self._book.history_start()
+        resume = book.history_start()
         if resume is None:
             return start
         return max(min(start, resume - EXTRA_CANDLES * CANDLE_LENGTH), now - MAX_SHADOW_HISTORY)
 
-    async def _shadow_step(self, now: datetime, decided_on: datetime) -> None:
+    async def _shadow_step(self, shadow: _Shadow, now: datetime, decided_on: datetime) -> None:
         """Runs after the signal step with its own candle call, so shadow never changes or blocks the real fetch.
 
         Candles newer than the one the signal step decided on are dropped: core may have synced one more in between,
         and shadow must decide on the same candle as the real runner or that cross is never recorded.
         """
-        if self._book is None:
-            return
         try:
-            start = self._shadow_start(now)
+            start = self._shadow_start(shadow.book, now)
             candles = await asyncio.to_thread(self._core.candles, self._settings.sma_symbol, start, now)
             closed = [c for c in _closed(candles, now) if c.open_time <= decided_on]
             if closed:
-                self._book.step(closed, self._buy_signal_id)
+                shadow.book.step(closed, self._buy_signal_id)
         except Exception as error:
-            self._shadow_failed(now, error)
+            self._shadow_failed(shadow, now, error)
 
     def _drift_step(self, now: datetime) -> None:
         """Monitoring only: at most one check per DRIFT_CHECK_INTERVAL, one SHADOW_DRIFT alert per DRIFT_ALERT_INTERVAL.
@@ -217,17 +228,17 @@ class SmaCrossRunner:
     def _buy_signal_id(self, candle_time: datetime) -> UUID | None:
         return self._log.signal_id_for_candle(self._strategy.name, self._settings.sma_symbol, "BUY", candle_time)
 
-    def _shadow_failed(self, now: datetime, error: Exception) -> None:
+    def _shadow_failed(self, shadow: _Shadow, now: datetime, error: Exception) -> None:
         """Log every failure; raise SHADOW_ERROR at most once per SHADOW_ALERT_INTERVAL."""
-        log.error("shadow step failed, trading continues: %s", error, exc_info=error)
-        if self._last_shadow_alert is not None and now - self._last_shadow_alert < SHADOW_ALERT_INTERVAL:
+        log.error("%s step failed, trading continues: %s", shadow.role, error, exc_info=error)
+        if shadow.last_alert is not None and now - shadow.last_alert < SHADOW_ALERT_INTERVAL:
             return
         try:
-            self._log.alerts.insert(now, SHADOW_ERROR, WARN, f"shadow step failed: {error}"[:500])
+            self._log.alerts.insert(now, SHADOW_ERROR, WARN, f"{shadow.role} step failed: {error}"[:500])
         except Exception:
             log.exception("could not store SHADOW_ERROR alert")
             return
-        self._last_shadow_alert = now
+        shadow.last_alert = now
 
     async def run(self) -> None:
         """First tick one interval after start, so restarts do not burst. Stops on cancel."""

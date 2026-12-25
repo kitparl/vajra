@@ -390,7 +390,7 @@ def test_retire_open_of_other_versions_marks_old_open_rows(engine: Engine) -> No
     _seed_row(engine, 0, 1, "open")
     _seed_row(engine, 1, 2, "open")
 
-    changed = ShadowStore(engine).retire_open_of_other_versions("tiny", 2, "BTCUSD")
+    changed = ShadowStore(engine).retire_open_of_other_versions("tiny", [2], "BTCUSD")
 
     assert changed == 1
     assert _statuses(engine) == {1: "model_replaced", 2: "open"}
@@ -399,7 +399,7 @@ def test_retire_open_of_other_versions_marks_old_open_rows(engine: Engine) -> No
 def test_retire_ignores_closed_rows(engine: Engine) -> None:
     _seed_row(engine, 0, 1, "closed")
 
-    changed = ShadowStore(engine).retire_open_of_other_versions("tiny", 2, "BTCUSD")
+    changed = ShadowStore(engine).retire_open_of_other_versions("tiny", [2], "BTCUSD")
 
     assert changed == 0
     assert _statuses(engine) == {1: "closed"}

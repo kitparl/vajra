@@ -40,6 +40,13 @@ class ShadowSettings(BaseSettings):
     shadow_model_dir: Path = Path("/models/shadow")
 
 
+class ChallengerSettings(BaseSettings):
+    """Read from env vars CHALLENGER_MODEL, CHALLENGER_MODEL_DIR: a second shadow model, compared with the first."""
+
+    challenger_model: Literal["enabled", "disabled"] = "disabled"
+    challenger_model_dir: Path = Path("/models/challenger")
+
+
 class PaperSettings(BaseSettings):
     paper_model: Literal["enabled", "disabled"] = "disabled"
     paper_model_dir: Path = Path("/models/paper")

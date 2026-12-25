@@ -21,7 +21,7 @@ Shadow ran one model, so loading a new one stopped the current one collecting ev
 - **Nothing swaps by itself.** The promotion gate is unchanged and judges the champion only.
 - **The challenger must be the same kind of model, another version, and needs a loaded champion.** Otherwise it is refused with a reason.
 - **A failing challenger never touches the champion or trading.** It uses the existing alert codes with "challenger" in the text, with its own 10-minute throttle.
-- `/shadow/decisions` leaves out the challenger's rows, so the terminal does not show every trade twice.
+- `/shadow/decisions` leaves out the challenger's rows, so the terminal does not show every trade twice. With the challenger switched off its old rows are listed again.
 
 ## First challenger: v4
 Same recipe as v3, trained on 2026-11-25 to 2026-12-25 (517 samples). The question it answers: does fresher training data help?
@@ -35,7 +35,7 @@ Same recipe as v3, trained on 2026-11-25 to 2026-12-25 (517 samples). The questi
 The two columns cover different 60-day periods, so they do not show which model is better. Both still lose money after fees. On v3's 103 stored decisions v4 gave another verdict on 30 (ALLOW 34 against 14). v4 was trained on most of that period, so this only shows that the models differ.
 
 ## Check on the real stack (laptop, 2026-12-25)
-Since 08:30 UTC v3 and v4 run side by side. Both loaded, v3 kept its 103 decisions, no alert, signal-service at 159 MiB of 256. No shared trade had come yet when this was written.
+Since 08:30 UTC v3 and v4 run side by side. Both loaded, v3 kept its 103 decisions, no alert, signal-service at 159 MiB of 256. The first shared BUY came at 08:46 UTC: v3 said BLOCK, v4 said ALLOW.
 
 ## Runbook
 - **Start a challenger:** train (`POST /api/v1/experiments/regime-filter`), export (`POST /api/v1/models/{id}/export`), set `CHALLENGER_MODEL=enabled` and `CHALLENGER_MODEL_HOST_DIR` in `infra/compose/.env`, then recreate signal-service while the paper position is 0. Its evidence starts at its first tick.

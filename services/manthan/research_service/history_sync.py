@@ -1,4 +1,6 @@
-"""Fill research.market_candle with every finished UTC day not stored yet. Safe to stop and run again.
+"""Fill research.market_candle and research.funding_rate with every finished UTC day not stored yet.
+
+Safe to stop and run again.
 
 Run inside the container: python -m research_service.history_sync
 """
@@ -15,6 +17,8 @@ from research_service.delta_history import SYMBOLS, BadHistory, DeltaHistoryClie
 from research_service.history_store import HistoryStore
 
 FIRST_DAY = date(2024, 2, 15)  # the first day both symbols have full 1-minute candles from
+FIRST_FUNDING_DAY = date(2024, 9, 1)  # start of the Strategy Lab's development period
+FUNDING_CHUNK_DAYS = 30
 PAUSE_SECONDS = 0.1
 PROGRESS_DAYS = 30
 _ONE_DAY = timedelta(days=1)
@@ -35,15 +39,35 @@ def sync(store: HistoryStore, client: DeltaHistoryClient, symbol: str, today: da
     return added
 
 
+def sync_funding(
+    store: HistoryStore, client: DeltaHistoryClient, symbol: str, today: date, pause: Callable[[], None]
+) -> int:
+    """Like `sync`, for hourly funding rates, in chunks of days."""
+    last = store.last_funding_day(symbol)
+    day = FIRST_FUNDING_DAY if last is None else last + _ONE_DAY
+    added = 0
+    while day < today:
+        days = min(FUNDING_CHUNK_DAYS, (today - day).days)
+        store.add_funding(symbol, client.funding(symbol, day, days))
+        added += days
+        day += days * _ONE_DAY
+        pause()
+    return added
+
+
+def _pause() -> None:
+    time.sleep(PAUSE_SECONDS)
+
+
 def main() -> int:
     engine = create_engine_from(DatabaseSettings())
     client = DeltaHistoryClient()
     try:
+        store, today = HistoryStore(engine), datetime.now(UTC).date()
         for symbol in SYMBOLS:
-            days = sync(
-                HistoryStore(engine), client, symbol, datetime.now(UTC).date(), lambda: time.sleep(PAUSE_SECONDS)
-            )
-            print(f"{symbol}: {days} days added", flush=True)
+            days = sync(store, client, symbol, today, _pause)
+            funding_days = sync_funding(store, client, symbol, today, _pause)
+            print(f"{symbol}: {days} days of candles and {funding_days} days of funding added", flush=True)
     except (HistoryUnavailable, BadHistory) as error:
         print(f"stopped: {error}. Days before it are stored; run again to go on.", file=sys.stderr)
         return 1

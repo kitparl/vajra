@@ -19,6 +19,7 @@ _PATH = "/v2/history/candles"
 _RETRY_WAITS = (1.0, 2.0, 4.0)
 _MINUTE = timedelta(minutes=1)
 _DAY = timedelta(days=1)
+_HOUR = timedelta(hours=1)
 
 
 class HistoryUnavailable(Exception):
@@ -59,6 +60,23 @@ class DeltaHistoryClient:
         except (ValueError, KeyError, TypeError, InvalidOperation) as error:
             raise BadHistory(f"{symbol} {day}: {error}") from error
 
+    def funding(self, symbol: str, first_day: date, days: int) -> list[tuple[datetime, Decimal]]:
+        """Hourly funding rates in percent per 8 hours, ascending. At most 30 days, far below Delta's limit."""
+        first = datetime(first_day.year, first_day.month, first_day.day, tzinfo=UTC)
+        end = first + days * _DAY
+        response = self._get(
+            {
+                "resolution": "1h",
+                "symbol": f"FUNDING:{symbol}",
+                "start": str(int(first.timestamp())),
+                "end": str(int((end - _HOUR).timestamp())),
+            }
+        )
+        try:
+            return _funding(response.text, first, end)
+        except (ValueError, KeyError, TypeError, InvalidOperation) as error:
+            raise BadHistory(f"funding {symbol} {first_day}: {error}") from error
+
     def close(self) -> None:
         self._http.close()
 
@@ -79,11 +97,28 @@ class DeltaHistoryClient:
         raise HistoryUnavailable(problem)
 
 
-def _candles(body: str, first: datetime) -> list[Candle]:
+def _rows(body: str) -> list[dict[str, Any]]:
     answer = json.loads(body, parse_float=Decimal)
     if answer["success"] is not True:
         raise ValueError("Delta reported no success")
-    candles = sorted((_candle(row) for row in answer["result"]), key=lambda c: c.open_time)
+    rows: list[dict[str, Any]] = answer["result"]
+    return rows
+
+
+def _funding(body: str, first: datetime, end: datetime) -> list[tuple[datetime, Decimal]]:
+    rows = _rows(body)
+    rates = {datetime.fromtimestamp(int(row["time"]), UTC): Decimal(row["close"]) for row in rows}
+    if not rates:
+        raise ValueError("no rates")
+    if len(rates) != len(rows):
+        raise ValueError("rate returned twice")
+    if min(rates) < first or max(rates) >= end or any((at - first) % _HOUR for at in rates):
+        raise ValueError("rate outside the requested hours")
+    return sorted(rates.items())
+
+
+def _candles(body: str, first: datetime) -> list[Candle]:
+    candles = sorted((_candle(row) for row in _rows(body)), key=lambda c: c.open_time)
     if candles and (candles[0].open_time < first - _DAY or candles[-1].open_time >= first + _DAY):
         raise ValueError("candle outside the requested range")
     if len({c.open_time for c in candles}) != len(candles):

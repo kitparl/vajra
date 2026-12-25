@@ -140,6 +140,41 @@ def test_unsuccessful_or_unreadable_answers_are_refused() -> None:
         _client(lambda _: httpx2.Response(200, text="<html>")).day("BTCUSD", DAY)
 
 
+def _rate(hour: int, value: object = 0.01) -> dict[str, Any]:
+    return {"time": MIDNIGHT + hour * 3600, "open": value, "high": value, "low": value, "close": value, "volume": None}
+
+
+def test_funding_rates_of_some_days() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={"success": True, "result": [_rate(47, -0.0123), _rate(0)]})
+
+    rates = _client(handler).funding("BTCUSD", DAY, 2)
+
+    assert dict(seen[0].url.params) == {
+        "resolution": "1h",
+        "symbol": "FUNDING:BTCUSD",
+        "start": str(MIDNIGHT),
+        "end": str(MIDNIGHT + 47 * 3600),
+    }
+    assert rates == [
+        (datetime(2025, 3, 1, 0, tzinfo=UTC), Decimal("0.01")),
+        (datetime(2025, 3, 2, 23, tzinfo=UTC), Decimal("-0.0123")),
+    ]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [[], [_rate(-1)], [_rate(24)], [_rate(0), _rate(0)], [_rate(0, None)], [_rate(0) | {"time": MIDNIGHT + 60}]],
+    ids=["empty", "before", "after", "twice", "missing", "not-an-hour"],
+)
+def test_bad_funding_is_refused(rows: list[dict[str, Any]]) -> None:
+    with pytest.raises(BadHistory, match="funding BTCUSD 2025-03-01"):
+        _answer(*rows).funding("BTCUSD", DAY, 1)
+
+
 def test_production_host_only_in_the_history_client() -> None:
     """0050: nothing that trades may ever know the production address."""
     found = [

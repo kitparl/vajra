@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 from research_service.delta_history import BadHistory
-from research_service.history_sync import FIRST_DAY, sync
+from research_service.history_sync import FIRST_DAY, FIRST_FUNDING_DAY, sync, sync_funding
 from vajra_strategies import Candle
 
 
@@ -67,3 +67,34 @@ def test_a_short_day_is_stored() -> None:
 
     assert _sync(store, _Delta(short=date(2025, 3, 2)), date(2025, 3, 4)) == 2
     assert store.days[date(2025, 3, 2)] == 1400
+
+
+class _FundingStore:
+    def __init__(self, last: date | None = None) -> None:
+        self.last = last
+
+    def last_funding_day(self, _: str) -> date | None:
+        return self.last
+
+    def add_funding(self, _: str, rates: list[tuple[datetime, Decimal]]) -> int:
+        self.last = rates[-1][0].date()
+        return len(rates)
+
+
+class _FundingDelta:
+    def __init__(self) -> None:
+        self.asked: list[tuple[date, int]] = []
+
+    def funding(self, _: str, first: date, days: int) -> list[tuple[datetime, Decimal]]:
+        self.asked.append((first, days))
+        return [(datetime.combine(first + timedelta(days=days - 1), time(23), UTC), Decimal(0))]
+
+
+def test_funding_goes_in_chunks_up_to_yesterday_and_resumes() -> None:
+    store, delta = _FundingStore(), _FundingDelta()
+    today = FIRST_FUNDING_DAY + timedelta(days=40)
+
+    assert date(2024, 9, 1) == FIRST_FUNDING_DAY
+    assert sync_funding(store, delta, "BTCUSD", today, pause=lambda: None) == 40  # type: ignore[arg-type]
+    assert delta.asked == [(FIRST_FUNDING_DAY, 30), (FIRST_FUNDING_DAY + timedelta(days=30), 10)]
+    assert sync_funding(store, delta, "BTCUSD", today, pause=lambda: None) == 0  # type: ignore[arg-type]

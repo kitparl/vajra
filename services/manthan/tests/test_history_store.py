@@ -30,6 +30,7 @@ def engine(settings: DatabaseSettings) -> Iterator[Engine]:
     eng = create_engine_from(settings)
     with eng.begin() as conn:
         conn.execute(text("delete from research.market_candle"))
+        conn.execute(text("delete from research.funding_rate"))
     yield eng
     eng.dispose()
 
@@ -91,6 +92,30 @@ def test_a_failing_day_leaves_nothing_behind(engine: Engine) -> None:
     assert store.coverage("BTCUSD").candles == 0
 
 
+def test_candles_of_a_range_in_order(engine: Engine) -> None:
+    store = HistoryStore(engine)
+    store.add_day("ETHUSD", _candles([1]))
+    store.add_day("BTCUSD", _candles([3, 0, 1, 2]))
+
+    found = list(store.candles("BTCUSD", T0 + timedelta(minutes=1), T0 + timedelta(minutes=3)))
+
+    assert found == _candles([1, 2])
+
+
+def test_funding_is_stored_once_and_missing_hours_are_counted(engine: Engine) -> None:
+    store = HistoryStore(engine)
+    assert store.last_funding_day("BTCUSD") is None
+    rates = [(T0 + timedelta(hours=h), Decimal(rate)) for h, rate in ((0, "0.01"), (1, "-0.002"), (25, "0.03"))]
+
+    assert store.add_funding("BTCUSD", rates) == 3
+    assert store.add_funding("BTCUSD", rates) == 0
+
+    assert store.last_funding_day("BTCUSD") == date(2025, 3, 2)
+    assert store.funding("BTCUSD", T0 + timedelta(hours=1), T0 + timedelta(hours=25)) == {rates[1][0]: rates[1][1]}
+    coverage = store.coverage("BTCUSD")
+    assert (coverage.funding_hours, coverage.missing_funding_hours) == (3, 23)
+
+
 def test_history_endpoint(engine: Engine, settings: DatabaseSettings) -> None:
     HistoryStore(engine).add_day("BTCUSD", _candles([0, 1, 5]))
 
@@ -106,6 +131,8 @@ def test_history_endpoint(engine: Engine, settings: DatabaseSettings) -> None:
             "missing_minutes": 3,
             "zero_volume": 0,
             "gaps": [{"after": "2025-03-01T00:01:00+00:00", "minutes": 3}],
+            "funding_hours": 0,
+            "missing_funding_hours": 0,
         },
         {
             "symbol": "ETHUSD",
@@ -115,5 +142,7 @@ def test_history_endpoint(engine: Engine, settings: DatabaseSettings) -> None:
             "missing_minutes": 0,
             "zero_volume": 0,
             "gaps": [],
+            "funding_hours": 0,
+            "missing_funding_hours": 0,
         },
     ]

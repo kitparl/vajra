@@ -1,11 +1,13 @@
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from decimal import Decimal
 
 from sqlalchemy import Engine, text
 from vajra_strategies import Candle
 
 MAX_GAPS = 10
+BATCH = 10_000
 
 
 @dataclass(frozen=True)
@@ -23,10 +25,12 @@ class Coverage:
     missing_minutes: int  # between first and last
     zero_volume: int
     gaps: list[Gap]  # the longest ones, longest first
+    funding_hours: int
+    missing_funding_hours: int  # between the first and last rate
 
 
 class HistoryStore:
-    """Table research.market_candle: production candles for research, never used for paper or live trading."""
+    """Tables research.market_candle and research.funding_rate: production data, never for paper or live trading."""
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -44,7 +48,41 @@ class HistoryStore:
             return conn.execute(sql, {"symbol": symbol, **params}).rowcount
 
     def last_day(self, symbol: str) -> date | None:
-        sql = text("select max(open_time) from research.market_candle where symbol = :symbol")
+        return self._last("market_candle", symbol)
+
+    def candles(self, symbol: str, start: datetime, end: datetime) -> Iterator[Candle]:
+        """Candles opening in [start, end), ascending, read in batches: a year of them is half a million."""
+        sql = text(
+            "select open_time, open, high, low, close, volume from research.market_candle "
+            "where symbol = :symbol and open_time >= :start and open_time < :end order by open_time"
+        )
+        with self._engine.connect().execution_options(yield_per=BATCH) as conn:
+            for row in conn.execute(sql, {"symbol": symbol, "start": start, "end": end}):
+                yield Candle(*row)
+
+    def add_funding(self, symbol: str, rates: Sequence[tuple[datetime, Decimal]]) -> int:
+        sql = text(
+            "insert into research.funding_rate (symbol, open_time, rate_pct_8h) select :symbol, * from "
+            "unnest(cast(:times as timestamptz[]), cast(:rates as numeric[])) on conflict do nothing"
+        )
+        params = {"symbol": symbol, "times": [at for at, _ in rates], "rates": [rate for _, rate in rates]}
+        with self._engine.begin() as conn:
+            return conn.execute(sql, params).rowcount
+
+    def last_funding_day(self, symbol: str) -> date | None:
+        return self._last("funding_rate", symbol)
+
+    def funding(self, symbol: str, start: datetime, end: datetime) -> dict[datetime, Decimal]:
+        """Rate in percent per 8 hours for every hour in [start, end)."""
+        sql = text(
+            "select open_time, rate_pct_8h from research.funding_rate "
+            "where symbol = :symbol and open_time >= :start and open_time < :end order by open_time"
+        )
+        with self._engine.connect() as conn:
+            return {at: rate for at, rate in conn.execute(sql, {"symbol": symbol, "start": start, "end": end})}
+
+    def _last(self, table: str, symbol: str) -> date | None:
+        sql = text(f"select max(open_time) from research.{table} where symbol = :symbol")
         with self._engine.connect() as conn:
             last = conn.execute(sql, {"symbol": symbol}).scalar()
         return None if last is None else last.astimezone(UTC).date()
@@ -60,7 +98,13 @@ class HistoryStore:
             "from research.market_candle where symbol = :symbol) c "
             "where open_time - previous > interval '1 minute' order by minutes desc, previous"
         )
+        funding = text(
+            "select count(*), coalesce(extract(epoch from max(open_time) - min(open_time)) / 3600 + 1 - count(*), 0) "
+            "from research.funding_rate where symbol = :symbol"
+        )
         with self._engine.connect() as conn:
+            hours, missing_hours = conn.execute(funding, {"symbol": symbol}).one()
             first, last, candles, zero_volume = conn.execute(totals, {"symbol": symbol}).one()
             gaps = [Gap(after, minutes) for after, minutes in conn.execute(holes, {"symbol": symbol})]
-        return Coverage(symbol, first, last, candles, sum(g.minutes for g in gaps), zero_volume, gaps[:MAX_GAPS])
+        missing = sum(g.minutes for g in gaps)
+        return Coverage(symbol, first, last, candles, missing, zero_volume, gaps[:MAX_GAPS], hours, int(missing_hours))

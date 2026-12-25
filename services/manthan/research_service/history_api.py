@@ -20,6 +20,8 @@ def _coverage_json(coverage: Coverage) -> dict[str, Any]:
         "missing_minutes": coverage.missing_minutes,
         "zero_volume": coverage.zero_volume,
         "gaps": [{"after": _iso(gap.after), "minutes": gap.minutes} for gap in coverage.gaps],
+        "funding_hours": coverage.funding_hours,
+        "missing_funding_hours": coverage.missing_funding_hours,
     }
 
 

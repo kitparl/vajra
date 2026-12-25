@@ -1,11 +1,13 @@
-"""Strategy Lab: judge a fixed list of strategies on production history by rules set before any result (0051, 0052).
+"""Strategy Lab: judge a fixed list of strategies on production history by rules set before any result (0051 to 0053).
 
 Run inside the container:
   python -m research_service.strategy_lab develop
   python -m research_service.strategy_lab long-history
   python -m research_service.strategy_lab open-locked <strategy> <mode>
+  python -m research_service.strategy_lab forward
 """
 
+import os
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -26,11 +28,15 @@ from research_service.history_store import HistoryStore
 from research_service.lab_store import LabStore, StrategyRun
 from research_service.long_history import FIRST_RATE, FUNDING_STEP, LONG_HISTORY, WARM_UP_START
 from research_service.model_registry import code_hash
+from research_service.signal_client import SignalClient, SignalUnavailable
 from research_service.target_backtest import Costs, LabResult, MissingFunding, run_targets
 
 Period = tuple[datetime, datetime]
 DEVELOPMENT: Period = (datetime(2024, 9, 1, tzinfo=UTC), datetime(2026, 6, 25, tzinfo=UTC))
 LOCKED: Period = (datetime(2026, 6, 25, tzinfo=UTC), datetime(2026, 12, 25, tzinfo=UTC))
+FORWARD: Period = (datetime(2026, 12, 25, tzinfo=UTC), datetime(2027, 6, 25, tzinfo=UTC))
+TRIAL_SYMBOL = "ETHUSD"  # the one momentum trades on paper
+MIN_EQUAL_TARGETS = 0.95
 OPENING_PHASES = ("development", "long_history")  # the newest run of either must have passed
 PARTS = 4
 MIN_GOOD_PARTS = 3
@@ -249,8 +255,96 @@ def _require_history(history: HistoryStore, period: Period) -> None:
             raise LabRefused(f"{symbol} history is incomplete: run research_service.history_sync first")
 
 
+@dataclass(frozen=True)
+class Agreement:
+    """Targets of the paper trial against those on production prices, for days that have a paper decision."""
+
+    same: int
+    days: int
+    missing: list[date]
+
+    @property
+    def share(self) -> float:
+        return self.same / self.days if self.days else 0.0
+
+
+@dataclass(frozen=True)
+class ForwardReport:
+    end: datetime
+    metrics: dict[str, Any]
+    agreement: Agreement | None  # None: signal-service could not be asked
+    run: StrategyRun | None  # the recorded verdict, only after the whole period
+
+
+def forward(
+    history: HistoryStore, store: LabStore, decisions: Sequence[Mapping[str, Any]] | None, code: str
+) -> ForwardReport:
+    """Score of the momentum paper trial so far; after the whole period the verdict, recorded once."""
+    strategy = Momentum(allow_short=False)
+    if store.latest(strategy.name, strategy.mode, "forward") is not None:
+        raise LabRefused("the forward verdict is already recorded")
+    start, end = FORWARD
+    for symbol in SYMBOLS:
+        last = history.coverage(symbol).last
+        full_days = (last + timedelta(minutes=1) - start).days if last is not None else 0
+        end = min(end, start + timedelta(days=full_days))
+    if end <= start:
+        raise LabRefused("no full day of the forward period is stored yet: run research_service.history_sync first")
+    period = (start, end)
+    _require_history(history, period)
+    normal, doubled, market = _measure(history, strategy, period)
+    agreement = None if decisions is None else _agreement(history, strategy, period, decisions)
+    checks = judge_locked(normal, doubled).checks
+    if agreement is not None:
+        equal = Check(
+            f"{MIN_EQUAL_TARGETS:.0%} of the paper targets equal",
+            agreement.share >= MIN_EQUAL_TARGETS,
+            f"{agreement.same} of {agreement.days}",
+        )
+        checks = [*checks, equal]
+    judgement = Judgement(checks)
+    metrics = _metrics(normal, doubled, market, judgement)
+    run = None
+    if end == FORWARD[1] and agreement is not None and agreement.days:
+        metrics["days_without_paper_decision"] = [str(day) for day in agreement.missing]
+        run = store.record(
+            strategy.name, strategy.mode, "forward", period, _params(strategy), metrics, judgement.passed, code
+        )
+    return ForwardReport(end, metrics, agreement, run)
+
+
+def _agreement(
+    history: HistoryStore, strategy: TargetStrategy, period: Period, decisions: Sequence[Mapping[str, Any]]
+) -> Agreement:
+    start, end = period
+    paper = {date.fromisoformat(row["day"]): row["target"] for row in decisions}
+    bars = to_bars(history.candles(TRIAL_SYMBOL, start - (strategy.history + 1) * strategy.bar, end), strategy.bar)
+    position, same, days, missing = 0, 0, 0, []
+    for i, bar in enumerate(bars):
+        if bar.open_time < start:
+            continue
+        position = strategy.target(bars[max(0, i - strategy.history) : i], position)
+        decided_on = (bar.open_time - timedelta(days=1)).date()
+        if decided_on not in paper:
+            missing.append(decided_on)
+            continue
+        days += 1
+        same += paper[decided_on] == position
+    return Agreement(same, days, missing)
+
+
 def _run(history: HistoryStore, store: LabStore, strategy: TargetStrategy, phase: str, code: str) -> StrategyRun:
     period, judge = (LOCKED, judge_locked) if phase == "locked" else (DEVELOPMENT, judge_development)
+    normal, doubled, market = _measure(history, strategy, period)
+    judgement = judge(normal, doubled)
+    metrics = _metrics(normal, doubled, market, judgement)
+    return store.record(strategy.name, strategy.mode, phase, period, _params(strategy), metrics, judgement.passed, code)
+
+
+def _measure(
+    history: HistoryStore, strategy: TargetStrategy, period: Period
+) -> tuple[dict[str, LabResult], dict[str, LabResult], dict[str, float]]:
+    """Results with normal and with doubled costs, and buy and hold, per symbol."""
     start, end = period
     normal, doubled, market = {}, {}, {}
     for symbol in SYMBOLS:
@@ -260,9 +354,7 @@ def _run(history: HistoryStore, store: LabStore, strategy: TargetStrategy, phase
         normal[symbol] = run_targets(bars, strategy, funding, Costs(), start, end)
         doubled[symbol] = run_targets(bars, strategy, funding, Costs().doubled(), start, end)
         market[symbol] = _buy_and_hold([b for b in bars if b.open_time >= start])
-    judgement = judge(normal, doubled)
-    metrics = _metrics(normal, doubled, market, judgement)
-    return store.record(strategy.name, strategy.mode, phase, period, _params(strategy), metrics, judgement.passed, code)
+    return normal, doubled, market
 
 
 def _params(strategy: TargetStrategy) -> dict[str, Any]:
@@ -287,14 +379,50 @@ def _buy_and_hold(bars: Sequence[Candle]) -> float:
 def _print(runs: Sequence[StrategyRun]) -> None:
     for run in runs:
         print(f"\n{run.strategy} {run.mode} [{run.phase}]: {'PASSED' if run.passed else 'failed'}")
-        for symbol, r in run.metrics["symbols"].items():
-            print(
-                f"  {symbol}: net {r['net']:+.1%} = gross {r['gross']:+.1%} - fees {r['fees']:.1%} - slippage "
-                f"{r['slippage']:.1%} - funding {r['funding']:+.1%}; {r['trades']} trades; "
-                f"buy and hold {run.metrics['buy_and_hold'][symbol]:+.1%}"
-            )
+        _print_symbols(run.metrics)
         for check in run.metrics["checks"]:
             print(f"  {'ok  ' if check['passed'] else 'FAIL'} {check['rule']}: {check['detail']}")
+
+
+def _print_symbols(metrics: Mapping[str, Any]) -> None:
+    for symbol, r in metrics["symbols"].items():
+        print(
+            f"  {symbol}: net {r['net']:+.1%} = gross {r['gross']:+.1%} - fees {r['fees']:.1%} - slippage "
+            f"{r['slippage']:.1%} - funding {r['funding']:+.1%}; {r['trades']} trades; "
+            f"buy and hold {metrics['buy_and_hold'][symbol]:+.1%}"
+        )
+
+
+def _print_forward(report: ForwardReport) -> None:
+    if report.run is not None:
+        _print([report.run])
+    else:
+        state = "in progress" if report.end < FORWARD[1] else "ended, but there are no paper decisions to compare"
+        print(f"\nmomentum long_only [forward] {FORWARD[0].date()} to {report.end.date()}: {state}, no verdict")
+        _print_symbols(report.metrics)
+        doubled = ", ".join(f"{s} {net:+.1%}" for s, net in report.metrics["doubled_costs_net"].items())
+        print(f"  with doubled costs: {doubled}")
+    found = report.agreement
+    if found is None:
+        print("  paper decisions: signal-service could not be asked")
+        return
+    print(f"  paper targets equal to production: {found.same} of {found.days} days")
+    if found.missing:
+        print(f"  days without a paper decision: {', '.join(str(day) for day in found.missing)}")
+
+
+def _paper_decisions() -> list[dict[str, Any]] | None:
+    base_url = os.environ.get("SIGNAL_BASE_URL")
+    if not base_url:
+        return None
+    client = SignalClient(base_url)
+    try:
+        return client.momentum_decisions(TRIAL_SYMBOL)
+    except SignalUnavailable as error:
+        print(f"{error}", file=sys.stderr)
+        return None
+    finally:
+        client.close()
 
 
 def main(args: Sequence[str]) -> int:
@@ -310,6 +438,8 @@ def main(args: Sequence[str]) -> int:
                 _print(long_history(history, store, code))
             case ["open-locked", name, mode]:
                 _print([open_locked(history, store, name, mode, code)])
+            case ["forward"]:
+                _print_forward(forward(history, store, _paper_decisions(), code))
             case _:
                 print(__doc__, file=sys.stderr)
                 return 2

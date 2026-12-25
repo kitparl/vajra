@@ -17,6 +17,7 @@
 | `10-lamba-asli-data.md` | Asli market ka lamba data kyun, volume 0 ka matlab, khaali minute ka dhokha |
 | `11-strategy-lab.md` | 4 tarah ki strategy ka muqabla, pehle se tay rules, band exam paper, funding, nateeja |
 | `12-momentum-lamba-data.md` | Momentum 8 saal ke data par, "hamesha long" se muqabla, locked exam ka nateeja |
+| `13-momentum-paper-trial.md` | Momentum ka 6 mahine ka paper trial, do coin do strategy kyun, asli score alag kyun |
 
 ## Ek line me saar
 **Seekhna offline hota hai, live trading me sirf freeze kiya hua model chalta hai.** Model khud ko production me edit nahi karta.

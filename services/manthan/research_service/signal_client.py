@@ -1,4 +1,4 @@
-"""Read-only REST client for signal-service's shadow evidence (research may not read the signal schema)."""
+"""Read-only REST client for signal-service's evidence (research may not read the signal schema)."""
 
 from typing import Any
 
@@ -19,18 +19,25 @@ class SignalClient:
         self._http = httpx2.Client(base_url=base_url, timeout=timeout_seconds, transport=transport)
 
     def shadow_summary(self) -> dict[str, Any]:
-        path = "/api/v1/shadow/summary"
+        body: dict[str, Any] = self._get("/api/v1/shadow/summary")
+        return body
+
+    def momentum_decisions(self, symbol: str) -> list[dict[str, Any]]:
+        """Decisions of the momentum paper trial, newest first; 400 days are more than the trial has."""
+        rows: list[dict[str, Any]] = self._get("/api/v1/momentum/decisions", {"symbol": symbol, "limit": "400"})
+        return rows
+
+    def _get(self, path: str, params: dict[str, str] | None = None) -> Any:
         try:
-            response = self._http.get(path)
+            response = self._http.get(path, params=params)
         except httpx2.TransportError as error:
             raise SignalUnavailable(f"signal-service unreachable: {error}") from error
         if response.status_code != 200:
             raise SignalUnavailable(f"signal-service returned {response.status_code} for {path}")
         try:
-            body: dict[str, Any] = response.json()
+            return response.json()
         except ValueError as error:
             raise SignalUnavailable(f"signal-service returned invalid JSON for {path}") from error
-        return body
 
     def close(self) -> None:
         self._http.close()

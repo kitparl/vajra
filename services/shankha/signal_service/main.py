@@ -18,8 +18,17 @@ from vajra_common.health import health_router
 from vajra_common.settings import DatabaseSettings
 from vajra_strategies import SmaCross
 
-from signal_service.alerts import PAPER_MODEL_UNAVAILABLE, SHADOW_MODEL_UNAVAILABLE, WARN, AlertOutbox
+from signal_service.alerts import (
+    MOMENTUM_UNAVAILABLE,
+    PAPER_MODEL_UNAVAILABLE,
+    SHADOW_MODEL_UNAVAILABLE,
+    WARN,
+    AlertOutbox,
+)
 from signal_service.heartbeat import Heartbeat
+from signal_service.momentum_api import momentum_router
+from signal_service.momentum_runner import MomentumRunner
+from signal_service.momentum_store import MomentumStore
 from signal_service.paper_api import paper_router
 from signal_service.paper_filter import PaperState
 from signal_service.paper_store import PaperStore
@@ -27,6 +36,7 @@ from signal_service.publisher import SignalPublisher
 from signal_service.settings import (
     ChallengerSettings,
     HeartbeatSettings,
+    MomentumSettings,
     PaperSettings,
     ShadowSettings,
     StrategySettings,
@@ -130,6 +140,32 @@ def _load_paper(strategy: StrategySettings, engine: Engine) -> PaperState:
     return PaperState(enabled=True, pin=pin, reason=reason)
 
 
+def _load_momentum(strategy: StrategySettings, trading_mode: str, engine: Engine) -> MomentumSettings | None:
+    """None when the trial is off. A setting that does not allow it raises one alert and never stops the service."""
+    try:
+        settings = MomentumSettings()
+    except ValidationError as error:
+        log.error("invalid MomentumSettings: %s", error)
+        reason = "invalid settings"
+    else:
+        if settings.momentum == "disabled":
+            return None
+        if trading_mode != "PAPER":
+            reason = f"TRADING_MODE is {trading_mode}, only PAPER is allowed"
+        elif strategy.strategy != "sma_cross":
+            reason = f"STRATEGY is {strategy.strategy}, momentum runs next to sma_cross only"
+        elif settings.momentum_symbol == strategy.sma_symbol:
+            reason = f"SMA trades {strategy.sma_symbol} already and core keeps one position per symbol"
+        else:
+            return settings
+    log.error("momentum is off: %s", reason)
+    try:
+        AlertOutbox(engine).insert(_utc_now(), MOMENTUM_UNAVAILABLE, WARN, f"momentum is off: {reason}")
+    except Exception:
+        log.exception("could not store MOMENTUM_UNAVAILABLE alert")
+    return None
+
+
 def create_app(
     settings: DatabaseSettings | None = None,
     heartbeat_settings: HeartbeatSettings | None = None,
@@ -145,11 +181,13 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        momentum = _load_momentum(strategy_settings, heartbeat_settings.trading_mode, engine)
         if strategy_settings.strategy == "none":
             yield
             return
         publisher = SignalPublisher(heartbeat_settings.kafka_bootstrap)
         core: CoreClient | None = None
+        tasks: list[asyncio.Task[None]] = app.state.tasks
         if strategy_settings.strategy == "heartbeat":
             runner = Heartbeat(SignalLog(engine), publisher, heartbeat_settings).run()
         else:
@@ -177,13 +215,27 @@ def create_app(
                 paper=app.state.paper,
             )
             runner = sma_runner.run()
-        task = asyncio.create_task(runner)
+            if momentum is not None:
+                momentum_runner = MomentumRunner(
+                    SignalLog(engine),
+                    app.state.momentum_store,
+                    publisher,
+                    core,
+                    momentum.momentum_symbol,
+                    momentum.momentum_size,
+                )
+                log.info("momentum paper trial runs on %s", momentum.momentum_symbol)
+        tasks.append(asyncio.create_task(runner, name=strategy_settings.strategy))
+        if momentum is not None:
+            tasks.append(asyncio.create_task(momentum_runner.run(), name="momentum"))
         try:
             yield
         finally:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
             await publisher.stop()
             if core is not None:
                 core.close()
@@ -192,6 +244,9 @@ def create_app(
     app.state.shadow = ShadowState(enabled=False, model=None, reason=None)  # replaced at start-up for sma_cross
     app.state.challenger = ShadowState(enabled=False, model=None, reason=None)
     app.state.shadow_store = ShadowStore(engine)
+    app.state.tasks = []
+    app.state.momentum_store = MomentumStore(engine)
+    app.include_router(momentum_router())
     app.include_router(health_router(engine))
     app.include_router(shadow_router())
     app.state.paper = PaperState()

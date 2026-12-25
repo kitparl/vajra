@@ -206,6 +206,8 @@ services:
       CHALLENGER_MODEL_DIR: /models/challenger
       PAPER_MODEL: ${PAPER_MODEL:-disabled}
       PAPER_MODEL_MANIFEST_SHA256: ${PAPER_MODEL_MANIFEST_SHA256:-}
+      MOMENTUM: ${MOMENTUM:-disabled}
+      MOMENTUM_SYMBOL: ${MOMENTUM_SYMBOL:-ETHUSD}
     volumes:
       - "${SHADOW_MODEL_HOST_DIR:-../../models/shadow}:/models/shadow:ro"
       - "${CHALLENGER_MODEL_HOST_DIR:-../../models/challenger}:/models/challenger:ro"

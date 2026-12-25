@@ -33,6 +33,7 @@ SHADOW_MODEL=disabled
 SHADOW_MODEL_HOST_DIR=$HOME_DIR/models/shadow/sma_regime_filter-v3
 CHALLENGER_MODEL=disabled
 CHALLENGER_MODEL_HOST_DIR=$HOME_DIR/models/challenger
+MOMENTUM=disabled
 PAPER_MODEL=disabled
 PAPER_MODEL_HOST_DIR=$HOME_DIR/models/paper
 TELEGRAM_BOT_TOKEN=

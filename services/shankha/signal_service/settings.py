@@ -51,3 +51,11 @@ class PaperSettings(BaseSettings):
     paper_model: Literal["enabled", "disabled"] = "disabled"
     paper_model_dir: Path = Path("/models/paper")
     paper_model_manifest_sha256: str = ""
+
+
+class MomentumSettings(BaseSettings):
+    """Read from env vars MOMENTUM, MOMENTUM_SYMBOL, MOMENTUM_SIZE: the momentum paper trial next to SMA (0053)."""
+
+    momentum: Literal["enabled", "disabled"] = "disabled"
+    momentum_symbol: str = Field(default="ETHUSD", min_length=1)
+    momentum_size: int = Field(default=1, ge=1)

@@ -25,7 +25,7 @@ Delta's budget is 20,000 weight per 5 minutes, so this uses about 2.4%. On HTTP 
 - The private WebSocket (orders, fills) is still planned for Phase 2 slice 5.
 
 ## Testnet only
-The base URL `https://cdn-ind.testnet.deltaex.org` is a code constant. Phase 2 has no production URL anywhere, also for market data. Paper fills (slice 2) therefore use testnet prices.
+The base URL `https://cdn-ind.testnet.deltaex.org` is a code constant. Phase 2 has no production URL anywhere, also for market data. Paper fills (slice 2) therefore use testnet prices. For research-service only, public candles. Superseded by: 0050
 
 ## What the real responses look like (checked 2026-11-21)
 - Products: decimals are JSON **strings** (`"contract_value": "0.001"`). No min-size field; Delta sizes are whole contracts, so `min_size = 1`.

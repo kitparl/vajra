@@ -60,6 +60,7 @@ High-level design, service responsibilities, important flows, strategies, concep
 | 0047 | Runbook: first PAPER deploy on the VPS, daily care and emergencies (VPS deploy part 4) | design |
 | 0048 | A missed SELL now closes the long late instead of waiting for the next cross | learning |
 | 0049 | Champion vs challenger: two shadow models on the same trades | decision |
+| 0050 | Production candle history for strategy research (Strategy Lab part 1) | decision |
 
 ## Hinglish topic notes (beginner friendly)
 Numbered files above are the formal design record. The **topic folders** below explain the same ideas in simple Hinglish so that everyone can understand easily. Read them in this order if you are new.

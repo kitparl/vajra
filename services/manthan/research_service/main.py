@@ -13,6 +13,8 @@ from vajra_common.settings import DatabaseSettings
 from research_service.backtest_api import backtest_router, utc_now
 from research_service.backtest_store import BacktestStore
 from research_service.experiment_api import experiment_router
+from research_service.history_api import history_router
+from research_service.history_store import HistoryStore
 from research_service.model_registry import ModelRegistry
 from research_service.promotion_api import promotion_router
 from research_service.settings import ResearchSettings
@@ -48,6 +50,7 @@ def create_app(
     app = FastAPI(title="ResearchService", lifespan=lifespan)
     app.include_router(health_router(engine))
     app.include_router(backtest_router(core, BacktestStore(engine), clock))
+    app.include_router(history_router(HistoryStore(engine)))
     registry = ModelRegistry(engine, research_settings.artifacts_dir)
     app.include_router(experiment_router(core, registry, clock))
     app.include_router(promotion_router(registry, signal))

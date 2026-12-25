@@ -37,10 +37,8 @@ class SmaCross:
         position 0 (flat) may BUY, position > 0 (long) may SELL, position < 0 never trades.
         Returns None when the window spans more than `max_span` (missing minutes), so live and backtest agree.
         """
-        if len(closed) < self.min_candles:
-            return None
-        window = closed[-self.min_candles :]
-        if window[-1].open_time - window[0].open_time > self.max_span:
+        window = self._window(closed)
+        if window is None:
             return None
         prev_fast, prev_slow = _sma(window[:-1], self.fast), _sma(window[:-1], self.slow)
         last_fast, last_slow = _sma(window, self.fast), _sma(window, self.slow)
@@ -49,3 +47,18 @@ class SmaCross:
         if position > 0 and prev_fast >= prev_slow and last_fast < last_slow:
             return "SELL"
         return None
+
+    def trend_down(self, closed: Sequence[Candle]) -> bool:
+        """Fast SMA below slow on the newest candle, whenever the cross happened. False when `decide` could not decide.
+
+        For a long opened on a cross up this means its SELL candle has come, even if nobody looked at that candle.
+        """
+        window = self._window(closed)
+        return window is not None and _sma(window, self.fast) < _sma(window, self.slow)
+
+    def _window(self, closed: Sequence[Candle]) -> Sequence[Candle] | None:
+        """The newest `slow + 1` candles; None when there are too few or they span more than `max_span`."""
+        if len(closed) < self.min_candles:
+            return None
+        window = closed[-self.min_candles :]
+        return None if window[-1].open_time - window[0].open_time > self.max_span else window

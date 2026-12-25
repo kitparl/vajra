@@ -63,6 +63,15 @@ class SignalLog:
         with self._engine.connect() as conn:
             return bool(conn.execute(sql, {"s": strategy, "sym": symbol, "t": candle_time}).scalar())
 
+    def last_live_side(self, strategy: str, symbol: str) -> str | None:
+        """Side of the newest signal that did not expire; an expired one never became an order."""
+        sql = text(
+            "select side from signal.signal_log where strategy = :s and symbol = :sym and expired_at is null "
+            "order by generated_at desc limit 1"
+        )
+        with self._engine.connect() as conn:
+            return conn.execute(sql, {"s": strategy, "sym": symbol}).scalar()
+
     def signal_id_for_candle(self, strategy: str, symbol: str, side: str, candle_time: datetime) -> UUID | None:
         sql = text(
             "select signal_id from signal.signal_log "

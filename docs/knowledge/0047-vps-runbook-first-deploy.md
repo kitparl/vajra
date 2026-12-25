@@ -32,7 +32,9 @@ sudo ss -tlnp
 | `id` | the `docker` group is listed, or the user is root |
 | Ports | 8088 and 8443 are free |
 
-**Memory spikes:** the VPS showed spikes of about 1 to 1.5 GB, probably ScriptedMind's GitHub Actions runner. Compare the run dates on GitHub with the hosting panel. Do not start Vajra before such builds run elsewhere or have a memory limit: together they do not fit in 4 GB.
+**Memory spikes:** the VPS showed spikes of about 1 to 1.5 GB around 22 Nov, 28-29 Nov, 2-3, 6-7 and 9-10 Dec. The LifeOS commits fall on the same days (21 and 28 Nov, 2, 5-6 and 9 Dec, most of them on 6 Dec, the highest spike), and none in the quiet days after. Its `scripts/deploy.sh` runs `npm ci` and `ng build` on the VPS. So the cause is almost certainly the LifeOS build; `deploy-lifeos-history.log` on the VPS gives the exact times. It is not ScriptedMind, as first thought: that had no build between 14 Aug and 19 Dec. It does build on the VPS too, though, last on 19 and 24 Dec.
+
+Do not start Vajra before both builds run somewhere else: together they do not fit in 4 GB. Until then, one of them during trading can make Linux kill core or risk-service.
 
 ## 1. Prepare the VPS (once)
 Swap, only if there is none. [V]
@@ -57,7 +59,7 @@ sudo tailscale serve --bg --https=8443 http://127.0.0.1:8088
 tailscale serve status
 ```
 - The status shows `https://<name>.<tailnet>.ts.net:8443`. Note the name.
-- Port 8443, not 443: Caddy runs on this VPS and most likely holds 443.
+- Port 8443, not 443: Caddy on this VPS holds 443 for LifeOS (0019).
 - Never use `tailscale funnel`. It would open the terminal to the internet.
 
 ## 3. Send the release

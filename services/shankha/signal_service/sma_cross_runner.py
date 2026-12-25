@@ -88,6 +88,9 @@ class SmaCrossRunner:
         symbol = self._settings.sma_symbol
         last = closed[-1]
         side = self._strategy.decide(closed, position)
+        if side is None and self._missed_exit(closed, position):
+            log.warning("cross down was missed, closing the long late: candle=%s", last.open_time)
+            side = "SELL"
         if side is None or self._log.has_signal_for_candle(self._strategy.name, symbol, last.open_time):
             return
         row = SignalRow(
@@ -119,6 +122,17 @@ class SmaCrossRunner:
             log.info("signal for candle %s already exists, not publishing again", last.open_time)
             return
         await publish_if_fresh(self._log, self._publisher, row, self._clock)
+
+    def _missed_exit(self, closed: Sequence[Candle], position: int) -> bool:
+        """A long this strategy opened is still open although the trend is already down.
+
+        `decide` sells only on the candle of the cross, which is never seen after sleep, a restart or a skipped
+        candle. The last signal must be the BUY: then a SELL that is still filling is not repeated, and a long
+        opened by hand is not touched. A missed BUY is never sent late.
+        """
+        if position <= 0 or not self._strategy.trend_down(closed):
+            return False
+        return self._log.last_live_side(self._strategy.name, self._settings.sma_symbol) == "BUY"
 
     async def _paper_entry(self, row: SignalRow, candle: datetime, now: datetime, state: PaperState) -> bool:
         if self._log.paper.exists(row.strategy, row.symbol, candle):

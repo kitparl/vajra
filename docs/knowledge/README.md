@@ -58,6 +58,7 @@ High-level design, service responsibilities, important flows, strategies, concep
 | 0045 | Release, preflight, deploy and rollback on the VPS (VPS deploy part 2) | decision |
 | 0046 | Daily database backup, copy off the VPS and restore (VPS deploy part 3) | decision |
 | 0047 | Runbook: first PAPER deploy on the VPS, daily care and emergencies (VPS deploy part 4) | design |
+| 0048 | A missed SELL now closes the long late instead of waiting for the next cross | learning |
 
 ## Hinglish topic notes (beginner friendly)
 Numbered files above are the formal design record. The **topic folders** below explain the same ideas in simple Hinglish so that everyone can understand easily. Read them in this order if you are new.

@@ -21,6 +21,16 @@ Jab fast average slow ke **upar** chala jaye, to lagta hai bikri badh rahi hai, 
   - Short position par kuch nahi karti.
 - **Ek hi code, do jagah:** `vajra_strategies` ka `SmaCross.decide()` live (signal-service) aur backtest (research-service), dono me chalta hai. Isliye "backtest me alag, live me alag" wala dhokha nahi ho sakta.
 
+## SELL chhoot jaaye to?
+**Example:** aapne alarm lagaya ki "5 baje dukaan band karni hai". 5 baje aap so rahe the. Uthe to 7 baje the. Kya aap kal 5 baje tak dukaan khuli chhodoge? Nahi, uthte hi band karoge.
+
+- Pehle SELL sirf cross wali candle par hota tha. Laptop us waqt so raha ho, to position agle cross-down tak khuli rehti thi. Ek baar 48 minute ka trade lagbhag 37 ghante khula raha.
+- Ab service wapas aate hi dekhti hai: position meri hai aur trend neeche hai? To turant SELL.
+- **Chhoota hua BUY kabhi late nahi hota.** Late exit risk ghatata hai, late entry risk badhati hai.
+- Haath se (terminal se) kholi hui position ko ye niyam nahi chhedta.
+
+Formal record: `../0048-missed-exit-is-closed-late.md`.
+
 ## Lookahead se bachne ke niyam
 1. **Signal aaya candle i par, to fill candle i+1 ke open par.** Jis candle par faisla liya, usi ke close par kharidna future dekhna hota.
 2. **Sabse naya candle kabhi istemal nahi hota.** Core abhi chal rahe minute ko adhoora save karta hai, aur agle sync me sahi karta hai. Isliye sabse naya row shayad final nahi hai, aur uske pehle wale sab final hain.

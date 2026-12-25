@@ -24,7 +24,7 @@ VPS par pehla deploy bhi aise hi hota hai.
 | 8 | Do din baad phir dekho | Restart ya RAM ki dikkat to nahi? |
 
 ## Kuch "kyun"
-- **8443 kyun, 443 kyun nahi?** VPS par Caddy pehle se hai aur shayad 443 le chuka hai. Ek darwaze par do chowkidar nahi baith sakte.
+- **8443 kyun, 443 kyun nahi?** VPS par Caddy pehle se LifeOS ke liye 443 par baitha hai. Ek darwaze par do chowkidar nahi baith sakte.
 - **Hamesha wahi user kyun?** Files sirf banane wala padh sakta hai. Ek baar root se aur ek baar apne user se chalaya, to agli baar "permission denied".
 - **`.env` password manager me kyun?** Backup me wo nahi hoti. VPS gaya aur `.env` bhi gayi, to sab naye sire se banana padega.
 - **`down -v` kabhi nahi:** `-v` database bhi mita deta hai.

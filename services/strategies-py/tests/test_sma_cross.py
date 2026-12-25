@@ -99,3 +99,19 @@ def test_small_gap_within_span_still_decides(strategy: SmaCross) -> None:
 
 def test_position_above_one_never_buys(strategy: SmaCross) -> None:
     assert strategy.decide(series(CROSS_UP), 2) is None
+
+
+@pytest.mark.parametrize(
+    ("closes", "down"),
+    [(CROSS_DOWN, True), ([*CROSS_DOWN, 3], True), (CROSS_UP, False), ([5, 5, 5, 5], False), ([5, 4, 3], False)],
+)
+def test_trend_down_is_fast_below_slow_on_the_newest_candle(
+    strategy: SmaCross, closes: list[int | str | Decimal], down: bool
+) -> None:
+    assert strategy.trend_down(series(closes)) is down
+
+
+def test_trend_down_is_false_across_a_gap(strategy: SmaCross) -> None:
+    candles = series([*CROSS_DOWN, 3])
+    shifted = [replace(c, open_time=c.open_time + timedelta(hours=1)) for c in candles[-2:]]
+    assert strategy.trend_down([*candles[:-2], *shifted]) is False

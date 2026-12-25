@@ -509,6 +509,83 @@ def test_shadow_decides_on_the_signal_steps_candle_even_if_core_synced_one_more(
     assert _shadow_rows(engine) == [("open", signal_id, cross)]
 
 
+# --- missed exits --------------------------------------------------------------------------------
+
+AFTER_CROSS_DOWN = [5, 5, 5, 6, 3, 3]  # the cross down is one candle before the newest
+
+
+def _signal(engine: Engine, side: str, minutes_ago: int) -> SignalRow:
+    """A sent sma_cross signal decided `minutes_ago` minutes before 12:05."""
+    at = datetime(2026, 1, 1, 12, 5, tzinfo=UTC) - timedelta(minutes=minutes_ago)
+    row = SignalRow(uuid.uuid4(), "sma_cross", "BTCUSD", side, "MARKET", 1, at, at)
+    log = SignalLog(engine)
+    log.insert(row)
+    log.mark_published(row.signal_id, at)
+    return row
+
+
+def _sides(engine: Engine) -> list[str]:
+    return [r[2] for r in _rows(engine)]
+
+
+def test_missed_cross_down_still_exits_the_long(engine: Engine) -> None:
+    _signal(engine, "BUY", 600)
+    publisher = FakePublisher()
+
+    asyncio.run(_runner(engine, FakeCore(_live(4, AFTER_CROSS_DOWN), position=1), publisher).tick())
+
+    newest = _at(4, AFTER_CROSS_DOWN)[-1].open_time
+    assert [(r[2], r[3]) for r in _rows(engine)][1:] == [("SELL", newest)]
+    assert len(publisher.published) == 1
+
+
+def test_missed_exit_is_sent_once_while_the_sell_is_filling(engine: Engine) -> None:
+    _signal(engine, "BUY", 600)
+    times = [NOW]
+    core = FakeCore(_live(4, AFTER_CROSS_DOWN), position=1)
+    runner = _runner(engine, core, clock=lambda: times[0])
+    asyncio.run(runner.tick())
+
+    times[0] = NOW + timedelta(minutes=1)
+    core.candle_rows = _live(5, [*AFTER_CROSS_DOWN, 3])
+    asyncio.run(runner.tick())
+
+    assert _sides(engine) == ["BUY", "SELL"]
+
+
+def test_expired_sell_is_sent_again(engine: Engine) -> None:
+    _signal(engine, "BUY", 600)
+    SignalLog(engine).mark_expired(_signal(engine, "SELL", 30).signal_id, NOW, "stale")
+
+    asyncio.run(_runner(engine, FakeCore(_live(4, AFTER_CROSS_DOWN), position=1)).tick())
+
+    assert _sides(engine) == ["BUY", "SELL", "SELL"]
+
+
+@pytest.mark.parametrize("last_side", [None, "SELL"])
+def test_long_not_opened_by_the_strategy_is_left_alone(engine: Engine, last_side: str | None) -> None:
+    if last_side:
+        _signal(engine, last_side, 600)
+
+    asyncio.run(_runner(engine, FakeCore(_live(4, AFTER_CROSS_DOWN), position=1)).tick())
+
+    assert _sides(engine) == ([last_side] if last_side else [])
+
+
+def test_long_is_kept_when_the_trend_is_up_again(engine: Engine) -> None:
+    _signal(engine, "BUY", 600)  # a cross down and a new cross up both happened while the service was down
+
+    asyncio.run(_runner(engine, FakeCore(_live(4, [5, 5, 6, 3, 7, 8]), position=1)).tick())
+
+    assert _sides(engine) == ["BUY"]
+
+
+def test_missed_buy_is_not_sent_late(engine: Engine) -> None:
+    asyncio.run(_runner(engine, FakeCore(_live(4, [*CROSS_UP, 7]))).tick())
+
+    assert _rows(engine) == []
+
+
 # --- drift ---------------------------------------------------------------------------------------
 
 

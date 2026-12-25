@@ -58,7 +58,7 @@ status: current
    ```
    Existing installs need this before gateway-bff is recreated. Without it, gateway-bff crash-loops and `ui` never starts.
 2. **Laptop:** `scripts/compose.sh up -d --build --wait gateway-bff ui`, then open `http://localhost:8088`.
-   **Steps 3, 4 and 6 for the VPS. Superseded by: 0047** (deploy scripts, and port 8443 because Caddy most likely holds 443).
+   **Steps 3, 4 and 6 for the VPS. Superseded by: 0047** (deploy scripts, and port 8443 because Caddy holds 443).
 3. **VPS**, using base compose only and never `compose.sh`, which adds the dev overlay:
    ```
    scripts/compose-vps.sh up -d --build --wait   # superseded by 0045: release-vps.sh, then deploy.sh

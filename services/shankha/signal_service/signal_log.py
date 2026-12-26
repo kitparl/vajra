@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Connection, Engine, text
@@ -79,6 +80,17 @@ class SignalLog:
         )
         with self._engine.connect() as conn:
             return conn.execute(sql, {"s": strategy, "sym": symbol, "side": side, "t": candle_time}).scalar()
+
+    def for_candles(self, strategy: str, symbol: str, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        """Signals decided on candles with start <= open time < end, oldest first."""
+        sql = text(
+            "select signal_id, side, candle_time, expired_at is not null as expired from signal.signal_log "
+            "where strategy = :s and symbol = :sym and candle_time >= :start and candle_time < :end "
+            "order by candle_time"
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(sql, {"s": strategy, "sym": symbol, "start": start, "end": end})
+            return [dict(row._mapping) for row in rows]
 
     def mark_expired(self, signal_id: UUID, at: datetime, alert_message: str) -> None:
         """Expire the row and queue its SIGNAL_EXPIRED alert in one transaction."""

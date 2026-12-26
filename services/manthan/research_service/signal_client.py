@@ -1,12 +1,30 @@
 """Read-only REST client for signal-service's evidence (research may not read the signal schema)."""
 
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 import httpx2
 
 
 class SignalUnavailable(Exception):
     """signal-service could not be reached, is not configured, or did not answer 200."""
+
+
+@dataclass(frozen=True)
+class PaperSignal:
+    signal_id: UUID
+    side: str
+    candle_time: datetime  # open time of the candle it was decided on
+    expired: bool
+
+
+@dataclass(frozen=True)
+class SignalHistory:
+    fast: int
+    slow: int
+    signals: list[PaperSignal]
 
 
 class SignalClient:
@@ -27,6 +45,20 @@ class SignalClient:
         rows: list[dict[str, Any]] = self._get("/api/v1/momentum/decisions", {"symbol": symbol, "limit": "400"})
         return rows
 
+    def signals(self, strategy: str, symbol: str, start: datetime, end: datetime) -> SignalHistory:
+        """Signals decided on candles in [start, end), oldest first, and the SMA lengths signal-service runs with."""
+        body = self._get("/api/v1/signals", {"strategy": strategy, **_period(symbol, start, end)})
+        found = [
+            PaperSignal(UUID(s["signal_id"]), s["side"], datetime.fromisoformat(s["candle_time"]), s["expired"])
+            for s in body["signals"]
+        ]
+        return SignalHistory(body["fast"], body["slow"], found)
+
+    def crossings(self, symbol: str, start: datetime, end: datetime) -> dict[datetime, datetime]:
+        """Candle of each SMA crossing up -> when signal-service first looked at it (shadow catches up later)."""
+        rows = self._get("/api/v1/signals/crossings", _period(symbol, start, end))
+        return {datetime.fromisoformat(r["decision_time"]): datetime.fromisoformat(r["seen_at"]) for r in rows}
+
     def _get(self, path: str, params: dict[str, str] | None = None) -> Any:
         try:
             response = self._http.get(path, params=params)
@@ -41,3 +73,7 @@ class SignalClient:
 
     def close(self) -> None:
         self._http.close()
+
+
+def _period(symbol: str, start: datetime, end: datetime) -> dict[str, str]:
+    return {"symbol": symbol, "from": start.isoformat(), "to": end.isoformat()}

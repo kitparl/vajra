@@ -208,6 +208,16 @@ class ShadowStore:
         with self._engine.connect() as conn:
             return [dict(row._mapping) for row in conn.execute(sql, {"limit": limit, "hide": hide_version})]
 
+    def first_seen(self, symbol: str, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        """Per decision candle with start <= open time < end the earliest time any model version stored it."""
+        sql = text(
+            "select decision_time, min(created_at) as seen_at from signal.shadow_decision "
+            "where symbol = :s and decision_time >= :start and decision_time < :end "
+            "group by decision_time order by decision_time"
+        )
+        with self._engine.connect() as conn:
+            return [dict(row._mapping) for row in conn.execute(sql, {"s": symbol, "start": start, "end": end})]
+
 
 class ShadowBook:
     """One model, one symbol. Flat until `decide(closed, 0)` says BUY; long until `decide(closed, 1)` says SELL.

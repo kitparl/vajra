@@ -17,6 +17,7 @@ import com.vajra.coreservice.risk.TradingStateRepository;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -279,6 +280,10 @@ public class OrderService {
     /** Newest first, at most 100. */
     public List<Order> list(Optional<OrderState> state) {
         return orders.findByState(state, LIST_LIMIT);
+    }
+
+    public List<SignalOrder> listBySignal(Collection<UUID> signalIds) {
+        return orders.findBySignalIds(signalIds);
     }
 
     private PlaceOrderResult existing(OrderIntent intent, String clientOrderId, String requestHash) {

@@ -44,6 +44,7 @@ from signal_service.settings import (
 from signal_service.shadow_api import shadow_router
 from signal_service.shadow_book import ShadowBook, ShadowState, ShadowStore
 from signal_service.shadow_model import BundleRejected, ShadowModel, load_bundle
+from signal_service.signal_api import signal_router
 from signal_service.signal_log import SignalLog
 from signal_service.sma_cross_runner import SmaCrossRunner
 
@@ -250,6 +251,9 @@ def create_app(
     app.state.momentum = MomentumState()  # replaced at start-up
     app.state.momentum_store = MomentumStore(engine)
     app.include_router(momentum_router())
+    app.state.strategy_settings = strategy_settings
+    app.state.signal_log = SignalLog(engine)
+    app.include_router(signal_router())
     app.include_router(health_router(engine))
     app.include_router(shadow_router())
     app.state.paper = PaperState()

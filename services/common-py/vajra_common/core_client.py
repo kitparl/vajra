@@ -1,13 +1,16 @@
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 import httpx2
 from vajra_strategies import Candle
 
 _WINDOW = timedelta(days=1)
+_MAX_SIGNAL_IDS = 100  # per call, set by core
 
 
 class CoreUnavailable(Exception):
@@ -20,6 +23,17 @@ class InstrumentInfo:
     contract_value: Decimal
     tick_size: Decimal
     taker_fee: Decimal
+
+
+@dataclass(frozen=True)
+class SignalOrder:
+    """The order that a strategy signal became."""
+
+    state: str
+    reason: str | None
+    filled_size: int
+    avg_fill_price: Decimal | None
+    fees: Decimal
 
 
 def _iso(moment: datetime) -> str:
@@ -66,6 +80,15 @@ class CoreClient:
                 )
         raise KeyError(symbol)
 
+    def signal_orders(self, signal_ids: Sequence[UUID]) -> dict[UUID, SignalOrder]:
+        """Orders by signal id; a signal that has no order is left out."""
+        found: dict[UUID, SignalOrder] = {}
+        for i in range(0, len(signal_ids), _MAX_SIGNAL_IDS):
+            batch = ",".join(str(signal_id) for signal_id in signal_ids[i : i + _MAX_SIGNAL_IDS])
+            for row in self._get("/api/v1/orders/by-signal", {"signalId": batch}):
+                found[UUID(row["signalId"])] = _to_signal_order(row["order"])
+        return found
+
     def close(self) -> None:
         self._http.close()
 
@@ -91,4 +114,15 @@ def _to_candle(row: dict[str, Any]) -> Candle:
         low=Decimal(row["low"]),
         close=Decimal(row["close"]),
         volume=Decimal(row["volume"]),
+    )
+
+
+def _to_signal_order(order: dict[str, Any]) -> SignalOrder:
+    price = order["avgFillPrice"]
+    return SignalOrder(
+        state=order["state"],
+        reason=order["reason"],
+        filled_size=int(order["filledSize"]),
+        avg_fill_price=None if price is None else Decimal(price),
+        fees=Decimal(order["fees"]),
     )

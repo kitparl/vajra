@@ -8,6 +8,12 @@ import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.instrument.Instrument;
 import com.vajra.coreservice.instrument.InstrumentRepository;
 import com.vajra.coreservice.marketdata.QuoteCache;
+import com.vajra.coreservice.oms.OrderIntent;
+import com.vajra.coreservice.oms.OrderService;
+import com.vajra.coreservice.oms.OrderSource;
+import com.vajra.coreservice.oms.OrderType;
+import com.vajra.coreservice.oms.Side;
+import com.vajra.coreservice.oms.TimeInForce;
 import com.vajra.coreservice.testsupport.ApprovingRiskGate;
 import com.vajra.coreservice.testsupport.HttpTestClient;
 import com.vajra.coreservice.testsupport.MutableClock;
@@ -18,8 +24,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,6 +43,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "vajra.scheduling.enabled=false")
@@ -80,6 +91,9 @@ class OrderApiIT {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    OrderService orderService;
 
     @Value("${local.server.port}")
     int port;
@@ -149,6 +163,38 @@ class OrderApiIT {
         assertThat(HttpTestClient.get(port, "/api/v1/orders?state=FILLED").body()).contains(id);
         assertThat(HttpTestClient.get(port, "/api/v1/orders?state=CANCELLED").body()).doesNotContain(id);
         assertBadRequest(HttpTestClient.get(port, "/api/v1/orders?state=BOGUS"));
+    }
+
+    @Test
+    void ordersBySignalReturnsOnlyTheOrdersOfTheAskedSignals() throws Exception {
+        UUID bought = UUID.randomUUID();
+        UUID refused = UUID.randomUUID();
+        UUID notAsked = UUID.randomUUID();
+        orderService.place(signalIntent(bought, Side.BUY));
+        orderService.rejectWithoutRisk(signalIntent(refused, Side.SELL), OrderService.STALE_SIGNAL);
+        orderService.place(signalIntent(notAsked, Side.SELL));
+        place("manual-1", market("BUY", 1));
+
+        HttpResponse<String> response = bySignal(Stream.of(bought, refused, UUID.randomUUID()));
+
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        JsonNode rows = JsonMapper.shared().readTree(response.body());
+        assertThat(rows.size()).isEqualTo(2);
+        for (JsonNode row : rows) {
+            boolean isBought = row.get("signalId").asString().equals(bought.toString());
+            assertThat(row.get("signalId").asString()).isEqualTo((isBought ? bought : refused).toString());
+            assertThat(row.get("order").get("side").asString()).isEqualTo(isBought ? "BUY" : "SELL");
+            assertThat(row.get("order").get("state").asString()).isEqualTo(isBought ? "FILLED" : "RISK_REJECTED");
+        }
+    }
+
+    @Test
+    void ordersBySignalTakesOneToHundredIds() throws Exception {
+        assertThat(bySignal(Stream.generate(UUID::randomUUID).limit(100)).body()).isEqualTo("[]");
+        assertBadRequest(bySignal(Stream.generate(UUID::randomUUID).limit(101)));
+        assertBadRequest(bySignal(Stream.empty()));
+        assertBadRequest(HttpTestClient.get(port, "/api/v1/orders/by-signal"));
+        assertBadRequest(HttpTestClient.get(port, "/api/v1/orders/by-signal?signalId=abc"));
     }
 
     @Test
@@ -227,6 +273,16 @@ class OrderApiIT {
     private HttpResponse<String> place(String key, String body) throws Exception {
         return HttpTestClient.post(port, "/api/v1/orders",
                 Map.of("Content-Type", "application/json", "Idempotency-Key", key), body);
+    }
+
+    private HttpResponse<String> bySignal(Stream<UUID> ids) throws Exception {
+        String joined = ids.map(UUID::toString).collect(Collectors.joining(","));
+        return HttpTestClient.get(port, "/api/v1/orders/by-signal?signalId=" + joined);
+    }
+
+    private static OrderIntent signalIntent(UUID signalId, Side side) {
+        return new OrderIntent("signal-" + signalId, "BTCUSD", side, OrderType.MARKET, 1, null, TimeInForce.IOC, false,
+                OrderSource.SIGNAL, signalId);
     }
 
     private HttpResponse<String> cancel(String id) throws Exception {

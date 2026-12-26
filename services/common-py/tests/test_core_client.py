@@ -1,9 +1,10 @@
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from uuid import UUID, uuid4
 
 import httpx2
 import pytest
-from vajra_common.core_client import CoreClient, CoreUnavailable
+from vajra_common.core_client import CoreClient, CoreUnavailable, SignalOrder
 
 
 def _client(handler: httpx2.MockTransport | object) -> CoreClient:
@@ -106,6 +107,38 @@ def test_instrument_unknown_raises_key_error() -> None:
 
     with pytest.raises(KeyError):
         client.instrument("NOPE")
+
+
+def test_signal_orders_are_asked_in_batches_and_merged() -> None:
+    ids = [uuid4() for _ in range(250)]
+    batches: list[list[str]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.url.path == "/api/v1/orders/by-signal"
+        batches.append(request.url.params["signalId"].split(","))
+        order = {"state": "FILLED", "reason": None, "filledSize": 1, "avgFillPrice": "50010.5", "fees": "0.025"}
+        return httpx2.Response(200, json=[{"signalId": i, "order": order} for i in batches[-1]])
+
+    orders = _client(handler).signal_orders(ids)
+
+    assert [len(batch) for batch in batches] == [100, 100, 50]
+    assert set(orders) == set(ids)
+    assert orders[ids[0]] == SignalOrder("FILLED", None, 1, Decimal("50010.5"), Decimal("0.025"))
+
+
+def test_signal_order_that_never_filled_has_no_price() -> None:
+    signal_id = UUID(int=1)
+    order = {"state": "RISK_REJECTED", "reason": "HALTED", "filledSize": 0, "avgFillPrice": None, "fees": "0"}
+    client = _client(lambda r: httpx2.Response(200, json=[{"signalId": str(signal_id), "order": order}]))
+
+    assert client.signal_orders([signal_id]) == {signal_id: SignalOrder("RISK_REJECTED", "HALTED", 0, None, Decimal(0))}
+
+
+def test_signal_orders_without_ids_ask_nothing() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        raise AssertionError("no call expected")
+
+    assert _client(handler).signal_orders([]) == {}
 
 
 def test_server_error_raises_core_unavailable() -> None:

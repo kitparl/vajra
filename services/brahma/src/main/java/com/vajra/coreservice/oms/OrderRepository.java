@@ -6,6 +6,7 @@ import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -20,7 +21,7 @@ public class OrderRepository {
     private static final String SELECT = "select o.id, o.client_order_id, o.idempotency_key, o.venue, o.instrument_id, "
             + "i.symbol, o.side, o.type, o.size, o.limit_price, o.time_in_force, o.reduce_only, o.state, "
             + "o.filled_size, o.avg_fill_price, o.fees, o.venue_order_id, o.source, o.reason, o.created_at, "
-            + "o.updated_at, o.version from orders o join instrument i on i.id = o.instrument_id ";
+            + "o.updated_at, o.version, o.signal_id from orders o join instrument i on i.id = o.instrument_id ";
 
     private final JdbcClient jdbc;
 
@@ -124,6 +125,14 @@ public class OrderRepository {
                 .param("id", orderId)
                 .query((rs, row) -> rs.getObject("signal_id", UUID.class))
                 .optional();
+    }
+
+    /** Orders of the given signals; a signal that has no order is left out. */
+    public List<SignalOrder> findBySignalIds(Collection<UUID> signalIds) {
+        return jdbc.sql(SELECT + "where o.signal_id in (:signalIds)")
+                .param("signalIds", signalIds)
+                .query((rs, row) -> new SignalOrder(rs.getObject("signal_id", UUID.class), map(rs, row)))
+                .list();
     }
 
     public void addTransition(UUID orderId, OrderTransition t) {

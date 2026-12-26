@@ -18,6 +18,7 @@
 | `11-strategy-lab.md` | 4 tarah ki strategy ka muqabla, pehle se tay rules, band exam paper, funding, nateeja |
 | `12-momentum-lamba-data.md` | Momentum 8 saal ke data par, "hamesha long" se muqabla, locked exam ka nateeja |
 | `13-momentum-paper-trial.md` | Momentum ka 6 mahine ka paper trial, do coin do strategy kyun, asli score alag kyun |
+| `14-paper-vs-backtest.md` | Paper ne backtest wale trades kiye ya nahi, chhoote to kyun, asli paise ki 5 shartein |
 
 ## Ek line me saar
 **Seekhna offline hota hai, live trading me sirf freeze kiya hua model chalta hai.** Model khud ko production me edit nahi karta.

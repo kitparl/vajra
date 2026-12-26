@@ -5,6 +5,7 @@ import com.vajra.coreservice.oms.OrderDetails;
 import com.vajra.coreservice.oms.OrderService;
 import com.vajra.coreservice.oms.OrderState;
 import com.vajra.coreservice.oms.PlaceOrderResult;
+import com.vajra.coreservice.oms.SignalOrder;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Optional;
@@ -21,6 +22,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class OrderController {
+
+    static final int MAX_SIGNAL_IDS = 100;
 
     private final OrderService orders;
 
@@ -45,6 +48,15 @@ class OrderController {
     @GetMapping("/api/v1/orders")
     List<Order> list(@RequestParam Optional<OrderState> state) {
         return orders.list(state);
+    }
+
+    /** The orders of 1 to {@value #MAX_SIGNAL_IDS} strategy signals; a signal that has no order is left out. */
+    @GetMapping("/api/v1/orders/by-signal")
+    List<SignalOrder> bySignal(@RequestParam List<UUID> signalId) {
+        if (signalId.isEmpty() || signalId.size() > MAX_SIGNAL_IDS) {
+            throw ApiException.badRequest("signalId must have 1 to " + MAX_SIGNAL_IDS + " ids");
+        }
+        return orders.listBySignal(signalId);
     }
 
     @GetMapping("/api/v1/orders/{id}")

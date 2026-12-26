@@ -3,6 +3,7 @@ import { signal } from '@angular/core';
 import { provideRouter } from '@angular/router';
 import { AuthService } from '../core/auth.service';
 import { ApiService } from '../data/api.service';
+import { ModelsApi } from '../data/models-api.service';
 import { fakeLive } from '../data/fakes.testing';
 import { LiveService } from '../data/live.service';
 import { ShellComponent } from './shell.component';
@@ -37,6 +38,13 @@ describe('ShellComponent', () => {
             riskStatus: async () => ({ halted: false, events: [] }),
             riskLimits: async () => [],
             riskRejections: async () => [],
+            alerts: async () => [{ id: 7, occurredAt: '2026-12-05T10:00:00Z', severity: 'CRITICAL', source: 'risk', code: 'X', message: 'm' }],
+            pnl: async () => ({ realizedPnl: null, feesPaid: null, unrealizedPnl: null, netPnl: null }),
+          },
+        },
+        {
+          provide: ModelsApi,
+          useValue: {
             shadowSummary: async () => ({ enabled: false }),
             shadowDecisions: async () => [],
             momentumSummary: async () => ({
@@ -48,8 +56,6 @@ describe('ShellComponent', () => {
               missing_days: [],
             }),
             momentumDecisions: async () => [],
-            alerts: async () => [{ id: 7, occurredAt: '2026-12-05T10:00:00Z', severity: 'CRITICAL', source: 'risk', code: 'X', message: 'm' }],
-            pnl: async () => ({ realizedPnl: null, feesPaid: null, unrealizedPnl: null, netPnl: null }),
           },
         },
         {

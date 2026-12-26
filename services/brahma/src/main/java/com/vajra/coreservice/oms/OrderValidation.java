@@ -1,6 +1,7 @@
 package com.vajra.coreservice.oms;
 
 import com.vajra.coreservice.api.ApiException;
+import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.instrument.Instrument;
 import java.math.BigDecimal;
 import java.util.regex.Pattern;
@@ -42,6 +43,13 @@ final class OrderValidation {
         }
         if (i.type() == OrderType.LIMIT && i.limitPrice().remainder(instrument.tickSize()).signum() != 0) {
             throw ApiException.badRequest("limitPrice must be a multiple of " + instrument.tickSize().toPlainString());
+        }
+    }
+
+    /** Paper trades every exchange's instruments; a real venue knows only its own. */
+    static void checkVenue(Venue venue, Instrument instrument) {
+        if (venue != Venue.PAPER && venue != instrument.venue()) {
+            throw ApiException.badRequest(instrument.symbol() + " can only be traded on PAPER in this mode");
         }
     }
 

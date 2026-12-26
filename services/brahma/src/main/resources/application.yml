@@ -68,6 +68,9 @@ vajra:
     # Testnet credentials, env only. Required only when TRADING_MODE=DELTA_TESTNET. Never commit or log them.
     api-key: ${DELTA_TESTNET_API_KEY:}
     api-secret: ${DELTA_TESTNET_API_SECRET:}
+  deribit:
+    # enabled or disabled. Market data and PAPER orders on Deribit testnet symbols, no API key (0055).
+    testnet: ${DERIBIT_TESTNET:disabled}
   risk:
     # Every order is approved by risk-service. Startup fails if the token is blank.
     base-url: ${RISK_BASE_URL:http://localhost:8082}

@@ -8,13 +8,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.vajra.coreservice.connector.Candle;
-import com.vajra.coreservice.connector.ExchangeConnector;
-import com.vajra.coreservice.connector.Quote;
 import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.connector.delta.DeltaApiException;
 import com.vajra.coreservice.instrument.Instrument;
 import com.vajra.coreservice.instrument.InstrumentRepository;
 import com.vajra.coreservice.testsupport.MutableClock;
+import com.vajra.coreservice.testsupport.StubConnector;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
@@ -22,7 +21,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class CandleSyncServiceTest {
@@ -32,14 +30,14 @@ class CandleSyncServiceTest {
     private final RecordingConnector connector = new RecordingConnector();
     private final CandleRepository candles = mock(CandleRepository.class);
     private final InstrumentRepository instruments = mock(InstrumentRepository.class);
-    private final CandleSyncService service = new CandleSyncService(connector, candles, instruments, new MutableClock(NOW));
+    private final CandleSyncService service = new CandleSyncService(candles, instruments, new MutableClock(NOW));
 
     @Test
     void emptyTableBackfills90Days() {
         when(instruments.idOf(Venue.DELTA_TESTNET, "BTCUSD")).thenReturn(Optional.of(1L));
         when(candles.lastOpenTime(1L)).thenReturn(Optional.empty());
 
-        service.sync(instrument("BTCUSD"));
+        service.sync(connector, instrument("BTCUSD"));
 
         assertThat(connector.calls).hasSize(65);
         assertThat(connector.calls.getFirst().from()).isEqualTo(Instant.parse("2026-08-23T10:00:00Z"));
@@ -58,7 +56,7 @@ class CandleSyncServiceTest {
         Instant start = NOW.minus(Duration.ofDays(90)).truncatedTo(ChronoUnit.MINUTES);
         Instant first = NOW.minus(Duration.ofDays(7));
 
-        service.syncAll();
+        service.syncAll(connector);
 
         List<Call> backward = connector.calls.stream().filter(c -> !c.to().isAfter(first)).toList();
         assertThat(backward).isNotEmpty();
@@ -70,7 +68,7 @@ class CandleSyncServiceTest {
         assertThat(connector.calls).hasSize(backward.size() + 1);
 
         connector.calls.clear();
-        service.syncAll();
+        service.syncAll(connector);
 
         assertThat(connector.calls).containsExactly(new Call("BTCUSD", NOW.minus(Duration.ofMinutes(1)), NOW));
     }
@@ -79,7 +77,7 @@ class CandleSyncServiceTest {
     void noBackwardFillWhenHistoryIsLongEnough() {
         stubStored(NOW.minus(Duration.ofDays(90)).truncatedTo(ChronoUnit.MINUTES), NOW.minus(Duration.ofMinutes(1)));
 
-        service.syncAll();
+        service.syncAll(connector);
 
         assertThat(connector.calls).containsExactly(new Call("BTCUSD", NOW.minus(Duration.ofMinutes(1)), NOW));
     }
@@ -92,13 +90,13 @@ class CandleSyncServiceTest {
         stubStored(first, NOW.minus(Duration.ofMinutes(1)));
         connector.failOnce = true;
 
-        service.syncAll();
+        service.syncAll(connector);
 
-        Instant newestFrom = first.minusSeconds(1).plusSeconds(1).minus(CandleSyncService.MAX_WINDOW);
+        Instant newestFrom = first.minusSeconds(1).plusSeconds(1).minus(connector.window);
         assertThat(connector.calls).containsExactly(new Call("BTCUSD", newestFrom, first.minusSeconds(1)), forward);
         connector.calls.clear();
 
-        service.syncAll();
+        service.syncAll(connector);
 
         assertThat(connector.calls.getFirst()).isEqualTo(new Call("BTCUSD", newestFrom, first.minusSeconds(1)));
         assertThat(connector.calls.get(connector.calls.size() - 2).from()).isEqualTo(start);
@@ -112,14 +110,14 @@ class CandleSyncServiceTest {
         stubStored(first, NOW.minus(Duration.ofMinutes(1)));
         connector.emptyBefore = NOW.minus(Duration.ofDays(1));
 
-        service.syncAll();
+        service.syncAll(connector);
 
         assertThat(connector.calls).hasSize(2);
         assertThat(connector.calls.getFirst().to()).isEqualTo(first.minusSeconds(1));
         assertThat(connector.calls.getLast()).isEqualTo(forward);
         connector.calls.clear();
 
-        service.syncAll();
+        service.syncAll(connector);
 
         assertThat(connector.calls).containsExactly(forward);
     }
@@ -129,7 +127,7 @@ class CandleSyncServiceTest {
         when(instruments.idOf(Venue.DELTA_TESTNET, "BTCUSD")).thenReturn(Optional.of(1L));
         when(candles.lastOpenTime(1L)).thenReturn(Optional.of(Instant.parse("2026-11-21T09:55:00Z")));
 
-        service.sync(instrument("BTCUSD"));
+        service.sync(connector, instrument("BTCUSD"));
 
         assertThat(connector.calls).containsExactly(new Call("BTCUSD", Instant.parse("2026-11-21T09:55:00Z"), NOW));
     }
@@ -141,10 +139,38 @@ class CandleSyncServiceTest {
         when(instruments.idOf(eq(Venue.DELTA_TESTNET), org.mockito.ArgumentMatchers.anyString())).thenReturn(Optional.of(1L));
         when(candles.lastOpenTime(1L)).thenReturn(Optional.of(Instant.parse("2026-11-21T09:59:00Z")));
 
-        service.syncAll();
+        service.syncAll(connector);
 
         assertThat(connector.calls).extracting(Call::symbol).containsExactly("BTCUSD", "ETHUSD");
         verify(candles).upsertAll(eq(1L), anyList());
+    }
+
+    @Test
+    void asksInWindowsTheExchangeAllows() {
+        connector.window = Duration.ofMinutes(1000);
+        when(instruments.idOf(Venue.DELTA_TESTNET, "BTCUSD")).thenReturn(Optional.of(1L));
+        when(candles.lastOpenTime(1L)).thenReturn(Optional.empty());
+
+        service.sync(connector, instrument("BTCUSD"));
+
+        assertThat(connector.calls).hasSize(130);
+        assertThat(connector.calls).allSatisfy(c ->
+                assertThat(Duration.between(c.from(), c.to())).isLessThan(Duration.ofMinutes(1000)));
+        for (int i = 1; i < connector.calls.size(); i++) {
+            assertThat(connector.calls.get(i).from()).isEqualTo(connector.calls.get(i - 1).to().plusSeconds(1));
+        }
+    }
+
+    @Test
+    void syncsOnlyTheInstrumentsOfItsOwnExchange() {
+        Instrument foreign = new Instrument(Venue.DERIBIT_TESTNET, "BTC_USDC-PERPETUAL", 0, "perpetual_futures", new BigDecimal("0.002"),
+                new BigDecimal("0.1"), BigDecimal.ONE, new BigDecimal("0.0002"), new BigDecimal("0.0005"), true, NOW);
+        stubStored(NOW.minus(Duration.ofDays(90)).truncatedTo(ChronoUnit.MINUTES), NOW.minus(Duration.ofMinutes(1)));
+        when(instruments.findTradingEnabled()).thenReturn(List.of(foreign, instrument("BTCUSD")));
+
+        service.syncAll(connector);
+
+        assertThat(connector.calls).extracting(Call::symbol).containsExactly("BTCUSD");
     }
 
     private void stubStored(Instant first, Instant last) {
@@ -161,25 +187,21 @@ class CandleSyncServiceTest {
 
     private record Call(String symbol, Instant from, Instant to) {}
 
-    private static final class RecordingConnector implements ExchangeConnector {
+    private static final class RecordingConnector extends StubConnector {
         final List<Call> calls = new ArrayList<>();
         String failFor;
         boolean failOnce;
         Instant emptyBefore = Instant.MIN;
 
-        @Override
-        public Venue venue() {
-            return Venue.DELTA_TESTNET;
+        Duration window = Duration.ofMinutes(2000);
+
+        RecordingConnector() {
+            super(Venue.DELTA_TESTNET, "BTCUSD", "ETHUSD");
         }
 
         @Override
-        public List<Instrument> instruments(Set<String> enabledSymbols) {
-            return List.of();
-        }
-
-        @Override
-        public List<Quote> quotes() {
-            return List.of();
+        public Duration maxCandleWindow() {
+            return window;
         }
 
         @Override

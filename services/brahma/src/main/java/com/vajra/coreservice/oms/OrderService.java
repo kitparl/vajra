@@ -38,8 +38,6 @@ public class OrderService {
 
     private static final Logger log = LoggerFactory.getLogger(OrderService.class);
 
-    /** Paper and testnet orders both trade the testnet instrument master and its quotes. */
-    static final Venue INSTRUMENT_VENUE = Venue.DELTA_TESTNET;
     static final String REDUCE_ONLY_WOULD_INCREASE = "REDUCE_ONLY_WOULD_INCREASE";
     static final String NO_TRADING_VENUE = "NO_TRADING_VENUE";
     static final String HALTED = "HALTED";
@@ -108,13 +106,15 @@ public class OrderService {
     /** Validates and creates the NEW order once per key; {@code next} runs only for a newly created order. */
     private PlaceOrderResult createOnce(OrderIntent raw, BiFunction<Order, Instrument, Order> next) {
         OrderIntent intent = OrderValidation.normalize(raw);
-        Instrument instrument = instruments.find(INSTRUMENT_VENUE, intent.symbol())
+        Instrument instrument = instruments.findBySymbol(intent.symbol())
                 .orElseThrow(() -> ApiException.badRequest("unknown symbol: " + intent.symbol()));
         OrderValidation.checkInstrument(intent, instrument);
-        long instrumentId = instruments.idOf(INSTRUMENT_VENUE, intent.symbol()).orElseThrow();
+        Venue venue = intent.venue() != null ? intent.venue() : trading.mode().venue();
+        OrderValidation.checkVenue(venue, instrument);
+        long instrumentId = instruments.idOf(instrument.venue(), instrument.symbol()).orElseThrow();
 
         String requestHash = intent.requestHash();
-        Order order = newOrder(intent, instrumentId);
+        Order order = newOrder(intent, venue, instrumentId);
         try {
             tx.executeWithoutResult(status -> lifecycle.create(order, requestHash, intent.signalId()));
         } catch (DuplicateKeyException e) {
@@ -163,7 +163,7 @@ public class OrderService {
             log.warn("No trading venue for resting order {} on {}", order.id(), order.venue());
             return;
         }
-        Instrument instrument = instruments.find(INSTRUMENT_VENUE, order.symbol())
+        Instrument instrument = instruments.find(order.instrumentId())
                 .orElseThrow(() -> new IllegalStateException("instrument " + order.symbol() + " missing"));
         Optional<VenueResult> result = venue.get().checkResting(order, instrument);
         if (result.isPresent()) {
@@ -417,11 +417,11 @@ public class OrderService {
         return venues.stream().filter(v -> v.venue() == venue).findFirst();
     }
 
-    private Order newOrder(OrderIntent i, long instrumentId) {
+    private Order newOrder(OrderIntent i, Venue venue, long instrumentId) {
         Instant now = clock.instant();
         return new Order(UUID.randomUUID(), ClientOrderIds.fromKey(i.idempotencyKey()), i.idempotencyKey(),
-                i.venue() != null ? i.venue() : trading.mode().venue(), instrumentId, i.symbol(), i.side(), i.type(), i.size(), i.limitPrice(),
-                i.timeInForce(), i.reduceOnly(), OrderState.NEW, 0, null, BigDecimal.ZERO, null, i.source(), null, now,
+                venue, instrumentId, i.symbol(), i.side(), i.type(), i.size(), i.limitPrice(), i.timeInForce(),
+                i.reduceOnly(), OrderState.NEW, 0, null, BigDecimal.ZERO, null, i.source(), null, now,
                 now, 0);
     }
 

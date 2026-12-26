@@ -14,7 +14,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 /**
@@ -27,37 +26,36 @@ import org.springframework.stereotype.Service;
 public class CandleSyncService {
 
     static final Duration HISTORY = Duration.ofDays(90);
-    /** Delta returns at most 2000 candles per call. */
-    static final Duration MAX_WINDOW = Duration.ofMinutes(2000);
 
     private static final Logger log = LoggerFactory.getLogger(CandleSyncService.class);
 
-    private final ExchangeConnector connector;
     private final CandleRepository candles;
     private final InstrumentRepository instruments;
     private final Clock clock;
-    /** Symbols whose backward fill finished in this process; set only after success so failures are retried. */
-    private final Set<String> historyComplete = ConcurrentHashMap.newKeySet();
+    /** Instrument ids whose backward fill finished in this process; set only after success so failures are retried. */
+    private final Set<Long> historyComplete = ConcurrentHashMap.newKeySet();
 
-    public CandleSyncService(ExchangeConnector connector, CandleRepository candles, InstrumentRepository instruments, Clock clock) {
-        this.connector = connector;
+    public CandleSyncService(CandleRepository candles, InstrumentRepository instruments, Clock clock) {
         this.candles = candles;
         this.instruments = instruments;
         this.clock = clock;
     }
 
-    @Scheduled(initialDelayString = "PT5S", fixedDelayString = "PT60S")
-    public void syncAll() {
+    /** All instruments of one exchange; runs every minute, see {@link MarketDataSchedule}. */
+    public void syncAll(ExchangeConnector connector) {
         for (Instrument instrument : instruments.findTradingEnabled()) {
+            if (instrument.venue() != connector.venue()) {
+                continue;
+            }
             try {
-                sync(instrument);
+                sync(connector, instrument);
             } catch (RuntimeException e) {
                 log.warn("Candle sync failed for {}, will retry on the next run: {}", instrument.symbol(), e.getMessage());
             }
         }
     }
 
-    public void sync(Instrument instrument) {
+    public void sync(ExchangeConnector connector, Instrument instrument) {
         Optional<Long> id = instruments.idOf(instrument.venue(), instrument.symbol());
         if (id.isEmpty()) {
             log.warn("Instrument {} not stored yet; skipping candle sync", instrument.symbol());
@@ -65,26 +63,27 @@ public class CandleSyncService {
         }
         Instant now = clock.instant();
         try {
-            backfillHistory(instrument.symbol(), id.get(), now);
+            backfillHistory(connector, instrument.symbol(), id.get(), now);
         } catch (RuntimeException e) {
             log.warn("Candle history backfill failed for {}, will retry on the next run: {}", instrument.symbol(), e.getMessage());
         }
         Instant cursor = candles.lastOpenTime(id.get())
                 .orElseGet(() -> now.minus(HISTORY).truncatedTo(ChronoUnit.MINUTES));
+        Duration window = connector.maxCandleWindow();
         while (cursor.isBefore(now)) {
-            Instant windowEnd = min(cursor.plus(MAX_WINDOW).minusSeconds(1), now);
+            Instant windowEnd = min(cursor.plus(window).minusSeconds(1), now);
             List<Candle> batch = connector.candles1m(instrument.symbol(), cursor, windowEnd);
             candles.upsertAll(id.get(), batch);
-            cursor = cursor.plus(MAX_WINDOW);
+            cursor = cursor.plus(window);
         }
     }
 
     /**
      * Walks backward from the earliest stored candle towards {@code now - HISTORY}, newest window first, and stops
-     * early when Delta returns nothing (no older data exists). A failure leaves the symbol unmarked so it is retried.
+     * early when the exchange returns nothing (no older data exists). A failure leaves the symbol unmarked so it is retried.
      */
-    private void backfillHistory(String symbol, long instrumentId, Instant now) {
-        if (historyComplete.contains(symbol)) {
+    private void backfillHistory(ExchangeConnector connector, String symbol, long instrumentId, Instant now) {
+        if (historyComplete.contains(instrumentId)) {
             return;
         }
         Instant start = now.minus(HISTORY).truncatedTo(ChronoUnit.MINUTES);
@@ -92,7 +91,7 @@ public class CandleSyncService {
         if (first.isPresent() && first.get().isAfter(start)) {
             Instant windowEnd = first.get().minusSeconds(1);
             while (!windowEnd.isBefore(start)) {
-                Instant windowStart = max(start, windowEnd.plusSeconds(1).minus(MAX_WINDOW));
+                Instant windowStart = max(start, windowEnd.plusSeconds(1).minus(connector.maxCandleWindow()));
                 List<Candle> batch = connector.candles1m(symbol, windowStart, windowEnd);
                 if (batch.isEmpty()) {
                     break;
@@ -101,7 +100,7 @@ public class CandleSyncService {
                 windowEnd = windowStart.minusSeconds(1);
             }
         }
-        historyComplete.add(symbol);
+        historyComplete.add(instrumentId);
     }
 
     private static Instant max(Instant a, Instant b) {

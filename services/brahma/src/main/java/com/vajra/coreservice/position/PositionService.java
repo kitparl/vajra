@@ -1,7 +1,6 @@
 package com.vajra.coreservice.position;
 
 import com.vajra.coreservice.connector.Quote;
-import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.instrument.Instrument;
 import com.vajra.coreservice.instrument.InstrumentRepository;
 import com.vajra.coreservice.marketdata.QuoteCache;
@@ -11,7 +10,7 @@ import java.util.Optional;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 
-/** Positions with unrealized PnL from the quote cache, and PnL totals. Paper positions use testnet instruments. */
+/** Positions with unrealized PnL from the quote cache, and PnL totals. Each position is valued with its own instrument. */
 @Service
 public class PositionService {
 
@@ -55,7 +54,7 @@ public class PositionService {
     }
 
     private Optional<BigDecimal> contractValue(Position p) {
-        return instruments.find(Venue.DELTA_TESTNET, p.symbol()).map(Instrument::contractValue);
+        return instruments.find(p.instrumentId()).map(Instrument::contractValue);
     }
 
     private static BigDecimal sum(Stream<BigDecimal> values) {

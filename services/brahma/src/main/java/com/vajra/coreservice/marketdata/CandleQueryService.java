@@ -2,7 +2,6 @@ package com.vajra.coreservice.marketdata;
 
 import com.vajra.coreservice.api.ApiException;
 import com.vajra.coreservice.connector.Candle;
-import com.vajra.coreservice.connector.ExchangeConnector;
 import com.vajra.coreservice.instrument.InstrumentRepository;
 import java.time.Clock;
 import java.time.Duration;
@@ -18,14 +17,11 @@ public class CandleQueryService {
     /** Keeps absurd dates (year 300000) away from Postgres, which would reject them with a 500. */
     static final Duration MAX_FUTURE = Duration.ofDays(1);
 
-    private final ExchangeConnector connector;
     private final InstrumentRepository instruments;
     private final CandleRepository candles;
     private final Clock clock;
 
-    public CandleQueryService(ExchangeConnector connector, InstrumentRepository instruments, CandleRepository candles,
-            Clock clock) {
-        this.connector = connector;
+    public CandleQueryService(InstrumentRepository instruments, CandleRepository candles, Clock clock) {
         this.instruments = instruments;
         this.candles = candles;
         this.clock = clock;
@@ -41,7 +37,8 @@ public class CandleQueryService {
         if (to.isAfter(clock.instant().plus(MAX_FUTURE))) {
             throw ApiException.badRequest("'to' must not be more than 1 day in the future");
         }
-        long id = instruments.idOf(connector.venue(), symbol)
+        long id = instruments.findBySymbol(symbol)
+                .flatMap(i -> instruments.idOf(i.venue(), i.symbol()))
                 .orElseThrow(() -> ApiException.notFound("unknown symbol: " + symbol));
         return candles.find(id, symbol, from, to);
     }

@@ -1,15 +1,11 @@
 package com.vajra.coreservice.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.when;
 
 import com.vajra.coreservice.connector.Candle;
-import com.vajra.coreservice.connector.ExchangeConnector;
 import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.instrument.Instrument;
 import com.vajra.coreservice.instrument.InstrumentRepository;
-import com.vajra.coreservice.instrument.InstrumentService;
 import com.vajra.coreservice.marketdata.CandleRepository;
 import com.vajra.coreservice.testsupport.HttpTestClient;
 import com.vajra.coreservice.testsupport.TestDatabase;
@@ -24,7 +20,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -43,12 +38,6 @@ class MarketDataApiIT {
         registry.add("CORE_INTERNAL_TOKEN", () -> "test-internal-token");
     }
 
-    @MockitoBean
-    ExchangeConnector connector;
-
-    @Autowired
-    InstrumentService instrumentService;
-
     @Autowired
     InstrumentRepository instrumentRepository;
 
@@ -60,11 +49,9 @@ class MarketDataApiIT {
 
     @BeforeEach
     void loadInstruments() {
-        when(connector.venue()).thenReturn(Venue.DELTA_TESTNET);
-        when(connector.instruments(any())).thenReturn(List.of(new Instrument(Venue.DELTA_TESTNET, "BTCUSD", 84,
+        instrumentRepository.upsertAll(List.of(new Instrument(Venue.DELTA_TESTNET, "BTCUSD", 84,
                 "perpetual_futures", new BigDecimal("0.001"), new BigDecimal("0.1"), BigDecimal.ONE,
                 new BigDecimal("0.0002"), new BigDecimal("0.0005"), true, Instant.parse("2026-11-21T10:00:00Z"))));
-        instrumentService.refresh();
     }
 
     @Test
@@ -88,6 +75,21 @@ class MarketDataApiIT {
         assertThat(body).contains("2026-11-21T10:00:00Z").contains("2026-11-21T10:01:00Z").doesNotContain("10:02:00Z");
         assertThat(body.indexOf("10:00:00Z")).isLessThan(body.indexOf("10:01:00Z"));
         assertThat(body).contains("\"close\":\"57000.5\"");
+    }
+
+    @Test
+    void candlesOfAnotherExchangeAreServed() throws Exception {
+        String symbol = "BTC_USDC-PERPETUAL";
+        instrumentRepository.upsertAll(List.of(new Instrument(Venue.DERIBIT_TESTNET, symbol, 125191, "perpetual_futures",
+                new BigDecimal("0.001"), new BigDecimal("0.1"), BigDecimal.ONE, BigDecimal.ZERO, new BigDecimal("0.0005"),
+                true, Instant.parse("2026-11-21T10:00:00Z"))));
+        long id = instrumentRepository.idOf(Venue.DERIBIT_TESTNET, symbol).orElseThrow();
+        candleRepository.upsertAll(id, List.of(candle("10:00")));
+
+        HttpResponse<String> response = get(symbol, "2026-11-21T10:00:00Z", "2026-11-21T10:02:00Z");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).contains("\"symbol\":\"" + symbol + "\"").contains("\"close\":\"57000.5\"");
     }
 
     @Test

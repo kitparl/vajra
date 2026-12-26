@@ -25,7 +25,7 @@ Common domain model: `Instrument`, `Order`, `Fill`, `Position`, `Balance`. Perpe
 4. Run the shared connector test suite against a simulated exchange and the exchange's testnet.
 5. Run paper trading for a while before any live use.
 
-A **simulated exchange adapter** is built first. A second real exchange is added early, to prove the abstraction is not Delta-shaped.
+A **simulated exchange adapter** is built first. A second real exchange is added early, to prove the abstraction is not Delta-shaped (Deribit testnet, see 0055).
 
 ## Delta Exchange notes (checked 2026-11-21 against docs.delta.exchange and the exchange's API page)
 - India and Global are separate: India production API is `https://api.india.delta.exchange`; the Global API `https://api.delta.exchange` cannot be used with India keys.

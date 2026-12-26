@@ -1,5 +1,5 @@
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
-import { ApiService } from '../data/api.service';
+import { ModelsApi } from '../data/models-api.service';
 import { ModelComparison, MomentumDecision, MomentumSummary } from '../data/models';
 
 const POLL_MS = 60_000;
@@ -7,7 +7,7 @@ const POLL_MS = 60_000;
 /** Data of the Trials panel; polls while the panel lives. The two trials load independently: one failing never hides the other. */
 @Injectable()
 export class TrialsService {
-  private readonly api = inject(ApiService);
+  private readonly api = inject(ModelsApi);
 
   readonly momentum = signal<MomentumSummary | null>(null);
   readonly decisions = signal<readonly MomentumDecision[]>([]);

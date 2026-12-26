@@ -16,7 +16,7 @@ Each phase ends with something demoable. Do not start a phase before the previou
 4. **Signals and backtesting:** `signal-service` with a simple strategy, `research-service` backtester with realistic costs, same strategy code in backtest and live.
 5. **Terminal UI + gateway:** `gateway-bff`, Angular app with watchlist, chart, order ticket, positions, risk and kill-switch screens, alerts.
 6. **Learning pipeline:** feature store, training, model registry, shadow mode, champion vs challenger, promotion gates, drift monitoring.
-7. **Second exchange:** proves the connector abstraction.
+7. **Second exchange:** proves the connector abstraction. Part 1 (Deribit testnet, data and paper orders): see 0055.
 8. **AI research layer:** news/filing tagging, post-trade analyst, strategy-idea drafts (all behind backtest and gates), capital allocator.
 9. **Small live capital** on Delta India after weeks of paper results matching backtests.
 10. **Indian stocks:** broker connector under SEBI's algo framework; re-check rules first.

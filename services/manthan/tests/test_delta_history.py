@@ -176,6 +176,17 @@ def test_bad_funding_is_refused(rows: list[dict[str, Any]]) -> None:
         _answer(*rows).funding("BTCUSD", DAY, 1)
 
 
+def _service_files_with(text: str) -> list[Path]:
+    return [
+        path
+        for pattern in ("*.py", "*.java", "*.yml", "*.yaml", "*.properties")
+        for service in SERVICES.iterdir()
+        if service.is_dir() and not service.name.startswith(".")
+        for path in service.rglob(pattern)
+        if not {"tests", "test", "target", ".venv"} & set(path.parts) and text in path.read_text(encoding="utf-8")
+    ]
+
+
 @pytest.mark.parametrize(
     ("host", "client"),
     [
@@ -186,12 +197,13 @@ def test_bad_funding_is_refused(rows: list[dict[str, Any]]) -> None:
 )
 def test_public_data_host_only_in_its_history_client(host: str, client: str) -> None:
     """0050, 0052: nothing that trades may ever know a production address."""
-    found = [
-        path.relative_to(SERVICES).as_posix()
-        for pattern in ("*.py", "*.java", "*.yml", "*.yaml", "*.properties")
-        for service in SERVICES.iterdir()
-        if service.is_dir() and not service.name.startswith(".")
-        for path in service.rglob(pattern)
-        if not {"tests", "test", "target", ".venv"} & set(path.parts) and host in path.read_text(encoding="utf-8")
-    ]
+    found = [path.relative_to(SERVICES).as_posix() for path in _service_files_with(host)]
     assert found == [f"manthan/research_service/{client}"]
+
+
+def test_core_knows_only_the_deribit_test_host() -> None:
+    """0055: one file, and no address of the real exchange anywhere."""
+    (client,) = _service_files_with("deribit.com")
+    assert client.name == "DeribitPublicClient.java"
+    text = client.read_text(encoding="utf-8")
+    assert text.count("deribit.com") == text.count("https://test.deribit.com") == 1

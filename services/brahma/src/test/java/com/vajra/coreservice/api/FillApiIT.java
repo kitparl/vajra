@@ -1,14 +1,10 @@
 package com.vajra.coreservice.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.when;
 
-import com.vajra.coreservice.connector.ExchangeConnector;
 import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.instrument.Instrument;
 import com.vajra.coreservice.instrument.InstrumentRepository;
-import com.vajra.coreservice.instrument.InstrumentService;
 import com.vajra.coreservice.oms.Fill;
 import com.vajra.coreservice.oms.FillRepository;
 import com.vajra.coreservice.oms.Order;
@@ -33,7 +29,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -56,12 +51,6 @@ class FillApiIT {
         registry.add("CORE_INTERNAL_TOKEN", () -> "test-internal-token");
     }
 
-    @MockitoBean
-    ExchangeConnector connector;
-
-    @Autowired
-    InstrumentService instrumentService;
-
     @Autowired
     InstrumentRepository instruments;
 
@@ -80,9 +69,7 @@ class FillApiIT {
     @BeforeEach
     void seed() {
         jdbc.sql("delete from fill").update();
-        when(connector.venue()).thenReturn(Venue.DELTA_TESTNET);
-        when(connector.instruments(any())).thenReturn(List.of(instrument("BTCUSD", 84), instrument("ETHUSD", 85)));
-        instrumentService.refresh();
+        instruments.upsertAll(List.of(instrument("BTCUSD", 84), instrument("ETHUSD", 85)));
     }
 
     @Test

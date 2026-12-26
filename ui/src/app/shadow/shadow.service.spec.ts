@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { ApiService } from '../data/api.service';
+import { ModelsApi } from '../data/models-api.service';
 import { ShadowService } from './shadow.service';
 
 describe('ShadowService', () => {
@@ -14,7 +14,7 @@ describe('ShadowService', () => {
       }),
       shadowDecisions: vi.fn(async () => []),
     };
-    TestBed.configureTestingModule({ providers: [ShadowService, { provide: ApiService, useValue: api }] });
+    TestBed.configureTestingModule({ providers: [ShadowService, { provide: ModelsApi, useValue: api }] });
     const service = TestBed.inject(ShadowService);
     await service.refresh();
     expect(service.unavailable()).toBe(true);
@@ -34,7 +34,7 @@ describe('ShadowService', () => {
       }),
       paperDecisions: vi.fn(async () => []),
     };
-    TestBed.configureTestingModule({ providers: [ShadowService, { provide: ApiService, useValue: api }] });
+    TestBed.configureTestingModule({ providers: [ShadowService, { provide: ModelsApi, useValue: api }] });
     const service = TestBed.inject(ShadowService);
     await service.refresh();
     expect(service.unavailable()).toBe(false);

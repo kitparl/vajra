@@ -1,5 +1,5 @@
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
-import { ApiService } from '../data/api.service';
+import { ModelsApi } from '../data/models-api.service';
 import { DriftReport, PaperDecision, PaperSummary, ShadowDecision, ShadowSummary } from '../data/models';
 
 const POLL_MS = 60_000;
@@ -12,7 +12,7 @@ const DECISION_LIMIT = 20;
  */
 @Injectable()
 export class ShadowService {
-  private readonly api = inject(ApiService);
+  private readonly api = inject(ModelsApi);
 
   readonly summary = signal<ShadowSummary | null>(null);
   readonly decisions = signal<readonly ShadowDecision[]>([]);

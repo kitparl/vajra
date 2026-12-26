@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { ApiService } from '../data/api.service';
+import { ModelsApi } from '../data/models-api.service';
 import { TrialsService } from './trials.service';
 
 /** The service loads once on creation, so what fails is set before. */
@@ -20,7 +20,7 @@ function setup(failing: { momentum?: boolean; comparison?: boolean } = {}) {
       return { verdict: 'not_enough_data' } as never;
     }),
   };
-  TestBed.configureTestingModule({ providers: [TrialsService, { provide: ApiService, useValue: api }] });
+  TestBed.configureTestingModule({ providers: [TrialsService, { provide: ModelsApi, useValue: api }] });
   return { api, fail, service: TestBed.inject(TrialsService) };
 }
 

@@ -7,6 +7,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -48,6 +49,13 @@ public class InstrumentRepository {
         }
     }
 
+    /** Nothing refreshes the instruments of an exchange that is switched off, so they must not be traded. */
+    public void disableOtherVenues(Set<Venue> active) {
+        jdbc.sql("update instrument set trading_enabled = false where trading_enabled and venue not in (:active)")
+                .param("active", active.stream().map(Venue::name).toList())
+                .update();
+    }
+
     public List<Instrument> findAll() {
         return jdbc.sql("select " + COLUMNS + " from instrument order by venue, symbol").query(InstrumentRepository::map).list();
     }
@@ -61,6 +69,22 @@ public class InstrumentRepository {
     public Optional<Instrument> find(Venue venue, String symbol) {
         return jdbc.sql("select " + COLUMNS + " from instrument where venue = :venue and symbol = :symbol")
                 .param("venue", venue.name())
+                .param("symbol", symbol)
+                .query(InstrumentRepository::map)
+                .optional();
+    }
+
+    public Optional<Instrument> find(long id) {
+        return jdbc.sql("select " + COLUMNS + " from instrument where id = :id")
+                .param("id", id)
+                .query(InstrumentRepository::map)
+                .optional();
+    }
+
+    /** For a request that names only a symbol. If several exchanges list it, the tradable one wins. */
+    public Optional<Instrument> findBySymbol(String symbol) {
+        return jdbc.sql("select " + COLUMNS + " from instrument where symbol = :symbol "
+                        + "order by trading_enabled desc, venue limit 1")
                 .param("symbol", symbol)
                 .query(InstrumentRepository::map)
                 .optional();

@@ -158,6 +158,26 @@ class KillServiceIT {
     }
 
     @Test
+    void killFlattensPositionsOfEveryExchange() {
+        String eth = "ETH_USDC-PERPETUAL";
+        Instant now = clock.instant();
+        instruments.upsertAll(List.of(new Instrument(Venue.DERIBIT_TESTNET, eth, 125057, "perpetual_futures",
+                new BigDecimal("0.01"), new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ZERO, new BigDecimal("0.0005"),
+                true, now)));
+        quotes.put(new Quote(eth, new BigDecimal("1559.05"), new BigDecimal("1559.06"), new BigDecimal("1559"), now, now));
+        orderService.place(market("btc-open", Side.BUY, 3));
+        orderService.place(new OrderIntent("eth-open", eth, Side.SELL, OrderType.MARKET, 1, null, null, false,
+                OrderSource.MANUAL, null));
+
+        KillResult result = killService.kill("both exchanges");
+
+        assertThat(result).isEqualTo(new KillResult(0, 2, true));
+        assertThat(killSwitchOrders()).allMatch(o -> o.state() == OrderState.FILLED).extracting(Order::symbol)
+                .containsExactlyInAnyOrder("BTCUSD", eth);
+        assertThat(positions.findAll()).allMatch(p -> p.size() == 0);
+    }
+
+    @Test
     void killIsIdempotent() {
         orderService.place(market("open-2", Side.BUY, 3));
 

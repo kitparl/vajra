@@ -2,6 +2,7 @@ package com.vajra.coreservice.oms;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -61,7 +62,7 @@ class ReconcilerTest {
         Order old = order(OrderState.UNKNOWN, Venue.DELTA_TESTNET, NOW.minusSeconds(61));
         Order young = order(OrderState.UNKNOWN, Venue.DELTA_TESTNET, NOW.minusSeconds(59));
         when(orders.findAllByState(OrderState.UNKNOWN)).thenReturn(List.of(old, young));
-        when(instruments.find(any(), anyString())).thenReturn(Optional.of(btc));
+        when(instruments.find(anyLong())).thenReturn(Optional.of(btc));
         when(venue.resolve(any(), any())).thenReturn(Optional.empty());
 
         reconciler().run();
@@ -75,7 +76,7 @@ class ReconcilerTest {
         Order unknown = order(OrderState.UNKNOWN, Venue.DELTA_TESTNET, NOW.minusSeconds(5));
         VenueResult resting = new VenueResult.Resting("555");
         when(orders.findAllByState(OrderState.UNKNOWN)).thenReturn(List.of(unknown));
-        when(instruments.find(any(), anyString())).thenReturn(Optional.of(btc));
+        when(instruments.find(anyLong())).thenReturn(Optional.of(btc));
         when(venue.resolve(unknown, btc)).thenReturn(Optional.of(resting));
 
         Reconciler.ReconcileSummary summary = reconciler().run();
@@ -101,7 +102,7 @@ class ReconcilerTest {
         VenueResult filled = new VenueResult.Filled("555", "f-1,f-2", BigDecimal.TEN, BigDecimal.ZERO, "TAKER");
         when(client.fills(any())).thenReturn(List.of(deltaFill("f-1", 555), deltaFill("f-2", 555)));
         when(orders.findByVenueOrderId(Venue.DELTA_TESTNET, "555")).thenReturn(Optional.of(open));
-        when(instruments.find(any(), anyString())).thenReturn(Optional.of(btc));
+        when(instruments.find(anyLong())).thenReturn(Optional.of(btc));
         when(venue.resolve(open, btc)).thenReturn(Optional.of(filled));
 
         reconciler().run();

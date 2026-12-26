@@ -8,8 +8,10 @@ import com.vajra.coreservice.connector.Candle;
 import com.vajra.coreservice.connector.Quote;
 import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.instrument.Instrument;
+import com.vajra.coreservice.marketdata.MarketDataProperties;
 import com.vajra.coreservice.testsupport.MutableClock;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
@@ -32,7 +34,8 @@ class DeltaConnectorTest {
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
         MutableClock clock = new MutableClock(NOW);
-        connector = new DeltaConnector(new DeltaPublicClient(builder, new DeltaRateLimitGuard(clock)), clock);
+        connector = new DeltaConnector(new DeltaPublicClient(builder, new DeltaRateLimitGuard(clock)),
+                new MarketDataProperties(Set.of("BTCUSD")), clock);
     }
 
     @Test
@@ -40,7 +43,7 @@ class DeltaConnectorTest {
         server.expect(requestTo(BASE + "/v2/products?contract_types=perpetual_futures&states=live&page_size=100"))
                 .andRespond(withSuccess(DeltaPublicClientTest.fixture("products.json"), MediaType.APPLICATION_JSON));
 
-        List<Instrument> instruments = connector.instruments(Set.of("BTCUSD"));
+        List<Instrument> instruments = connector.instruments();
 
         Instrument btc = instruments.stream().filter(i -> i.symbol().equals("BTCUSD")).findFirst().orElseThrow();
         assertThat(btc.venue()).isEqualTo(Venue.DELTA_TESTNET);
@@ -55,6 +58,12 @@ class DeltaConnectorTest {
         assertThat(btc.updatedAt()).isEqualTo(NOW);
         Instrument eth = instruments.stream().filter(i -> i.symbol().equals("ETHUSD")).findFirst().orElseThrow();
         assertThat(eth.tradingEnabled()).isFalse();
+    }
+
+    @Test
+    void describesItself() {
+        assertThat(connector.symbols()).containsExactly("BTCUSD");
+        assertThat(connector.maxCandleWindow()).isEqualTo(Duration.ofMinutes(2000));
     }
 
     @Test

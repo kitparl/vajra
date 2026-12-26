@@ -3,17 +3,17 @@ package com.vajra.coreservice.api;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.vajra.coreservice.connector.Candle;
-import com.vajra.coreservice.connector.ExchangeConnector;
+import com.vajra.coreservice.connector.ExchangeConnectors;
 import com.vajra.coreservice.connector.Quote;
 import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.connector.delta.DeltaApiException;
 import com.vajra.coreservice.instrument.Instrument;
 import com.vajra.coreservice.testsupport.HttpTestClient;
+import com.vajra.coreservice.testsupport.StubConnector;
 import com.vajra.coreservice.testsupport.TestDatabase;
 import java.net.http.HttpResponse;
 import java.time.Instant;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -62,15 +62,10 @@ class DeltaDownIT {
     static class FailingVenue {
         @Bean
         @Primary
-        ExchangeConnector failingConnector() {
-            return new ExchangeConnector() {
+        ExchangeConnectors failingConnector() {
+            return new ExchangeConnectors(List.of(new StubConnector(Venue.DELTA_TESTNET, "BTCUSD") {
                 @Override
-                public Venue venue() {
-                    return Venue.DELTA_TESTNET;
-                }
-
-                @Override
-                public List<Instrument> instruments(Set<String> enabledSymbols) {
+                public List<Instrument> instruments() {
                     throw new DeltaApiException("down", false, null);
                 }
 
@@ -84,7 +79,7 @@ class DeltaDownIT {
                 public List<Candle> candles1m(String symbol, Instant from, Instant to) {
                     throw new DeltaApiException("down", false, null);
                 }
-            };
+            }));
         }
     }
 }

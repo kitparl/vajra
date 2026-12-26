@@ -65,6 +65,7 @@ High-level design, service responsibilities, important flows, strategies, concep
 | 0052 | Momentum on long history: long only passes, narrowly | decision |
 | 0053 | Momentum paper trial: daily orders on ETH, score on production prices | decision |
 | 0054 | Terminal Trials panel: momentum trial and champion vs challenger | decision |
+| 0055 | Second exchange: Deribit testnet for data and paper orders | decision |
 
 ## Hinglish topic notes (beginner friendly)
 Numbered files above are the formal design record. The **topic folders** below explain the same ideas in simple Hinglish so that everyone can understand easily. Read them in this order if you are new.
@@ -81,7 +82,7 @@ Topic folders are named `NN-topic/` with the next free two-digit number (never r
 | `06-databases/` | PostgreSQL, schema, migrations, Redis |
 | `07-kafka-and-events/` | Event, topic, producer/consumer, Kafka kyun |
 | `08-order-lifecycle/` | Order state machine, idempotency, reconciliation |
-| `09-exchange-connector/` | Adapter pattern, Delta Exchange, API keys, rate limits, instruments, candles |
+| `09-exchange-connector/` | Adapter pattern, Delta Exchange, doosra exchange (Deribit testnet), API keys, rate limits, instruments, candles |
 | `10-backtesting-and-learning/` | Backtest, lookahead, overfitting, shadow/paper, model registry, drift, paper entry filter |
 | `11-ai-llm-usage/` | LLM kahan use karna hai aur kahan nahi |
 | `12-devops-basics/` | Docker, compose, CI, secrets, testnet vs live |

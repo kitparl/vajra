@@ -7,18 +7,14 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
-import com.vajra.coreservice.connector.Candle;
-import com.vajra.coreservice.connector.ExchangeConnector;
-import com.vajra.coreservice.connector.Quote;
 import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.connector.delta.DeltaApiException;
-import com.vajra.coreservice.marketdata.MarketDataProperties;
 import java.math.BigDecimal;
 import com.vajra.coreservice.testsupport.MutableClock;
+import com.vajra.coreservice.testsupport.StubConnector;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -28,17 +24,16 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 @ExtendWith(OutputCaptureExtension.class)
 class InstrumentServiceTest {
 
-    private static final MarketDataProperties PROPS = new MarketDataProperties(Set.of("BTCUSD", "ETHUSD"));
-
     private final InstrumentRepository repository = mock(InstrumentRepository.class);
     private final MutableClock clock = new MutableClock(Instant.parse("2026-11-21T10:00:00Z"));
+    private final InstrumentService service = new InstrumentService(repository, clock);
 
     @Test
     @SuppressWarnings("unchecked")
     void missingEnabledSymbolIsSkipped(CapturedOutput output) {
-        InstrumentService service = new InstrumentService(new FakeConnector(List.of(btc()), null), repository, PROPS, clock);
+        FakeConnector connector = new FakeConnector(List.of(btc()), null);
 
-        service.refresh();
+        service.refresh(connector);
 
         ArgumentCaptor<List<Instrument>> saved = ArgumentCaptor.forClass(List.class);
         verify(repository).upsertAll(saved.capture());
@@ -49,21 +44,20 @@ class InstrumentServiceTest {
     @Test
     void refreshSwallowsDeltaErrors() {
         DeltaApiException boom = new DeltaApiException("down", false, null);
-        InstrumentService service = new InstrumentService(new FakeConnector(List.of(), boom), repository, PROPS, clock);
+        FakeConnector connector = new FakeConnector(List.of(), boom);
 
-        assertThatCode(service::scheduledRefresh).doesNotThrowAnyException();
+        assertThatCode(() -> service.scheduledRefresh(connector)).doesNotThrowAnyException();
         verify(repository, never()).upsertAll(any());
     }
 
     @Test
     void failedRefreshRetriesOnTheNextRun() {
         FakeConnector connector = new FakeConnector(List.of(btc()), new DeltaApiException("blip", false, null));
-        InstrumentService service = new InstrumentService(connector, repository, PROPS, clock);
-        service.scheduledRefresh();
+        service.scheduledRefresh(connector);
 
         connector.failure = null;
         clock.advance(Duration.ofMinutes(1));
-        service.scheduledRefresh();
+        service.scheduledRefresh(connector);
 
         verify(repository).upsertAll(any());
     }
@@ -71,14 +65,13 @@ class InstrumentServiceTest {
     @Test
     void successfulRefreshIsNotRepeatedForSixHours() {
         FakeConnector connector = new FakeConnector(List.of(btc()), null);
-        InstrumentService service = new InstrumentService(connector, repository, PROPS, clock);
-        service.scheduledRefresh();
+        service.scheduledRefresh(connector);
         clock.advance(Duration.ofHours(5));
-        service.scheduledRefresh();
+        service.scheduledRefresh(connector);
         assertThat(connector.calls).isEqualTo(1);
 
         clock.advance(Duration.ofHours(1));
-        service.scheduledRefresh();
+        service.scheduledRefresh(connector);
 
         assertThat(connector.calls).isEqualTo(2);
     }
@@ -87,9 +80,27 @@ class InstrumentServiceTest {
     void scheduledRefreshSwallowsDatabaseErrors() {
         org.mockito.Mockito.doThrow(new org.springframework.dao.DataAccessResourceFailureException("db down"))
                 .when(repository).upsertAll(any());
-        InstrumentService service = new InstrumentService(new FakeConnector(List.of(btc()), null), repository, PROPS, clock);
+        FakeConnector connector = new FakeConnector(List.of(btc()), null);
 
-        assertThatCode(service::scheduledRefresh).doesNotThrowAnyException();
+        assertThatCode(() -> service.scheduledRefresh(connector)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void eachExchangeIsRefreshedOnItsOwn() {
+        FakeConnector broken = new FakeConnector(List.of(), new DeltaApiException("down", false, null));
+        StubConnector other = new StubConnector(Venue.DERIBIT_TESTNET, "BTC_USDC-PERPETUAL") {
+            @Override
+            public List<Instrument> instruments() {
+                return List.of(btc());
+            }
+        };
+
+        service.scheduledRefresh(broken);
+        service.scheduledRefresh(other);
+        service.scheduledRefresh(broken);
+
+        verify(repository).upsertAll(any());
+        assertThat(broken.calls).as("the other's success does not count for this one").isEqualTo(2);
     }
 
     private static Instrument btc() {
@@ -98,38 +109,24 @@ class InstrumentServiceTest {
                 Instant.parse("2026-11-21T10:00:00Z"));
     }
 
-    private static final class FakeConnector implements ExchangeConnector {
+    private static final class FakeConnector extends StubConnector {
         final List<Instrument> instruments;
         RuntimeException failure;
         int calls;
 
         FakeConnector(List<Instrument> instruments, RuntimeException failure) {
+            super(Venue.DELTA_TESTNET, "BTCUSD", "ETHUSD");
             this.instruments = instruments;
             this.failure = failure;
         }
 
         @Override
-        public Venue venue() {
-            return Venue.DELTA_TESTNET;
-        }
-
-        @Override
-        public List<Instrument> instruments(Set<String> enabledSymbols) {
+        public List<Instrument> instruments() {
             calls++;
             if (failure != null) {
                 throw failure;
             }
             return instruments;
-        }
-
-        @Override
-        public List<Quote> quotes() {
-            return List.of();
-        }
-
-        @Override
-        public List<Candle> candles1m(String symbol, Instant from, Instant to) {
-            return List.of();
         }
     }
 }

@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, OnInit, injec
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ApiService, panelError } from '../data/api.service';
 import { LiveService } from '../data/live.service';
-import { PanelError, Quote } from '../data/models';
+import { Instrument, PanelError, Quote } from '../data/models';
 import { PanelNoticeComponent } from '../data/panel-notice.component';
 import { SelectionService } from '../data/selection.service';
 
@@ -15,6 +15,8 @@ type Cell = 'mark' | 'bid' | 'ask';
 
 interface Row {
   symbol: string;
+  /** The exchange, as shown. */
+  venue: string;
   mark: string | null;
   bid: string | null;
   ask: string | null;
@@ -22,6 +24,8 @@ interface Row {
   /** Cells whose value changed on the last live quote. */
   changed: Readonly<Record<Cell, boolean>>;
 }
+
+const VENUE_NAMES: Readonly<Record<string, string>> = { DELTA_TESTNET: 'Delta', DERIBIT_TESTNET: 'Deribit' };
 
 const NOT_CHANGED = { mark: false, bid: false, ask: false } as const;
 
@@ -49,10 +53,11 @@ const NOT_CHANGED = { mark: false, bid: false, ask: false } as const;
             <tr [class.selected]="r.symbol === selection.selectedSymbol()" [attr.aria-current]="r.symbol === selection.selectedSymbol() ? 'true' : null"
                 (click)="selection.selectedSymbol.set(r.symbol)">
               <th scope="row">
-                <button type="button" class="pick">{{ r.symbol }}</button>
+                <button type="button" class="pick" [title]="r.symbol">{{ shortName(r.symbol) }}</button>
                 @if (r.stale || !live.coreAvailable()) {
                   <span class="stale">stale</span>
                 }
+                <span class="venue">{{ r.venue }}</span>
               </th>
               <td class="num mark">
                 @for (v of [r.mark]; track v) {
@@ -85,6 +90,7 @@ const NOT_CHANGED = { mark: false, bid: false, ask: false } as const;
     tbody tr { cursor: pointer; }
     tr.selected { background: var(--surface-2); }
     .pick { padding: 0; background: none; border: 0; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+    .venue { display: block; color: var(--text-muted); font-size: 11px; font-weight: 400; }
     .num { text-align: right; font-family: var(--font-mono); }
     .stale { margin-left: var(--space-1); padding: 0 var(--space-1); border: 1px solid var(--amber);
       border-radius: var(--radius); color: var(--amber); font-size: 11px; font-weight: 700; }
@@ -133,6 +139,10 @@ export class WatchlistComponent implements OnInit {
     return ((mark - ref) / ref) * 100;
   }
 
+  protected shortName(symbol: string): string {
+    return symbol.replace(/-PERPETUAL$/, '');
+  }
+
   protected changeText(row: Row): string {
     const pct = this.change(row);
     if (Number.isNaN(pct)) {
@@ -146,7 +156,7 @@ export class WatchlistComponent implements OnInit {
     try {
       const [instruments, quotes] = await Promise.all([this.api.instruments(), this.api.quotes()]);
       const bySymbol = new Map(quotes.map((q) => [q.symbol, q]));
-      this.rows.set(instruments.map((i) => rowOf(i.symbol, bySymbol.get(i.symbol))));
+      this.rows.set(instruments.map((i) => rowOf(i, bySymbol.get(i.symbol))));
       if (this.selection.selectedSymbol() === '' && instruments.length > 0) {
         this.selection.selectedSymbol.set(instruments[0].symbol);
       }
@@ -183,20 +193,18 @@ export class WatchlistComponent implements OnInit {
     this.rows.update((rows) =>
       rows.map((row) => {
         const q = incoming.get(row.symbol);
-        return q ? rowOf(row.symbol, q, row) : row;
+        return q ? { ...row, ...cells(q, row) } : row;
       }),
     );
   }
 }
 
-function rowOf(symbol: string, q: Quote | undefined, previous?: Row): Row {
-  const next = {
-    symbol,
-    mark: q?.markPrice ?? null,
-    bid: q?.bestBid ?? null,
-    ask: q?.bestAsk ?? null,
-    stale: q?.stale ?? false,
-  };
+function rowOf(instrument: Instrument, q: Quote | undefined): Row {
+  return { symbol: instrument.symbol, venue: VENUE_NAMES[instrument.venue] ?? instrument.venue, ...cells(q) };
+}
+
+function cells(q: Quote | undefined, previous?: Row): Omit<Row, 'symbol' | 'venue'> {
+  const next = { mark: q?.markPrice ?? null, bid: q?.bestBid ?? null, ask: q?.bestAsk ?? null, stale: q?.stale ?? false };
   const changed = previous
     ? { mark: next.mark !== previous.mark, bid: next.bid !== previous.bid, ask: next.ask !== previous.ask }
     : NOT_CHANGED;

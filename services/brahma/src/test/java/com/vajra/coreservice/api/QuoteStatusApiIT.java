@@ -1,14 +1,11 @@
 package com.vajra.coreservice.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.when;
 
-import com.vajra.coreservice.connector.ExchangeConnector;
 import com.vajra.coreservice.connector.Quote;
 import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.instrument.Instrument;
-import com.vajra.coreservice.instrument.InstrumentService;
+import com.vajra.coreservice.instrument.InstrumentRepository;
 import com.vajra.coreservice.marketdata.QuoteCache;
 import com.vajra.coreservice.testsupport.HttpTestClient;
 import com.vajra.coreservice.testsupport.TestDatabase;
@@ -24,7 +21,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -45,11 +41,8 @@ class QuoteStatusApiIT {
         registry.add("CORE_INTERNAL_TOKEN", () -> "test-internal-token");
     }
 
-    @MockitoBean
-    ExchangeConnector connector;
-
     @Autowired
-    InstrumentService instrumentService;
+    InstrumentRepository instrumentRepository;
 
     @Autowired
     QuoteCache quoteCache;
@@ -59,9 +52,7 @@ class QuoteStatusApiIT {
 
     @BeforeEach
     void seed() {
-        when(connector.venue()).thenReturn(Venue.DELTA_TESTNET);
-        when(connector.instruments(any())).thenReturn(List.of(instrument("BTCUSD", 84), instrument("ETHUSD", 85)));
-        instrumentService.refresh();
+        instrumentRepository.upsertAll(List.of(instrument("BTCUSD", 84), instrument("ETHUSD", 85)));
         Instant now = Instant.now();
         quoteCache.put(quote("ETHUSD", now.minusSeconds(60)));
         quoteCache.put(quote("BTCUSD", now));

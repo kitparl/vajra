@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { ApiService } from '../data/api.service';
+import { ModelsApi } from '../data/models-api.service';
 import { DriftReport, PaperDecision, PaperSummary, ShadowDecision, ShadowSummary } from '../data/models';
 import { ShadowPanelComponent } from './shadow-panel.component';
 
@@ -48,7 +48,7 @@ function setup(sum: ShadowSummary | Error, decisions: ShadowDecision[] = [], ext
     paperSummary: vi.fn(rejectOr(extra.paper ?? new Error('no paper'))),
     paperDecisions: vi.fn(async (_l?: number) => extra.paperDecisions ?? []),
   };
-  TestBed.configureTestingModule({ providers: [{ provide: ApiService, useValue: api }] });
+  TestBed.configureTestingModule({ providers: [{ provide: ModelsApi, useValue: api }] });
   const fixture = TestBed.createComponent(ShadowPanelComponent);
   fixture.detectChanges();
   return { fixture, api, el: fixture.nativeElement as HTMLElement };
@@ -247,7 +247,7 @@ describe('ShadowPanelComponent', () => {
         }),
         shadowDecisions: vi.fn(async (_l?: number) => [decision()]),
       };
-      TestBed.configureTestingModule({ providers: [{ provide: ApiService, useValue: api }] });
+      TestBed.configureTestingModule({ providers: [{ provide: ModelsApi, useValue: api }] });
       const fixture = TestBed.createComponent(ShadowPanelComponent);
       fixture.detectChanges();
       return { fixture, el: fixture.nativeElement as HTMLElement, setFail: (v: boolean) => (fail = v) };

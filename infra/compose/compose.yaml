@@ -117,6 +117,7 @@ services:
       TRADING_MODE: ${TRADING_MODE:-PAPER}
       DELTA_TESTNET_API_KEY: ${DELTA_TESTNET_API_KEY:-}
       DELTA_TESTNET_API_SECRET: ${DELTA_TESTNET_API_SECRET:-}
+      DERIBIT_TESTNET: ${DERIBIT_TESTNET:-disabled}
     depends_on: { postgres: { condition: service_healthy } }
     mem_limit: 384m
     restart: unless-stopped

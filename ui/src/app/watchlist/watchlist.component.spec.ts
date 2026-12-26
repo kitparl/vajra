@@ -57,6 +57,23 @@ describe('WatchlistComponent', () => {
     expect(el.querySelectorAll('tbody tr')[1].getAttribute('aria-current')).toBe('true');
   });
 
+  it('rowNamesTheExchangeAndShortensPerpetuals', async () => {
+    const instruments = [
+      { symbol: 'BTCUSD', venue: 'DELTA_TESTNET' },
+      { symbol: 'BTC_USDC-PERPETUAL', venue: 'DERIBIT_TESTNET' },
+      { symbol: 'SOLUSD', venue: 'NEW_VENUE' },
+    ] as Instrument[];
+    const { fixture, el } = setup({ instruments: async () => instruments });
+    await settle(fixture);
+    const text = (css: string) => Array.from(el.querySelectorAll(css)).map((e) => e.textContent!.trim());
+    expect(text('tbody .pick')).toEqual(['BTCUSD', 'BTC_USDC', 'SOLUSD']);
+    expect(text('tbody .venue')).toEqual(['Delta', 'Deribit', 'NEW_VENUE']);
+    const deribit = el.querySelectorAll<HTMLElement>('tbody tr')[1];
+    expect(deribit.querySelector('.pick')!.getAttribute('title')).toBe('BTC_USDC-PERPETUAL');
+    deribit.click();
+    expect(TestBed.inject(SelectionService).selectedSymbol()).toBe('BTC_USDC-PERPETUAL');
+  });
+
   it('quoteMessageUpdatesRowAndFlashes', async () => {
     const { fixture, live, el } = setup();
     await settle(fixture);

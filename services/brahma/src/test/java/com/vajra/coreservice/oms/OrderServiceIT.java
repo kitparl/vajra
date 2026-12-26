@@ -25,6 +25,7 @@ import com.vajra.coreservice.instrument.InstrumentRepository;
 import com.vajra.coreservice.marketdata.QuoteCache;
 import com.vajra.coreservice.position.Position;
 import com.vajra.coreservice.position.PositionRepository;
+import com.vajra.coreservice.position.PositionService;
 import com.vajra.coreservice.risk.TradingStateRepository;
 import com.vajra.coreservice.testsupport.ApprovingRiskGate;
 import com.vajra.coreservice.testsupport.TestDatabase;
@@ -68,6 +69,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @Import(OrderServiceIT.RiskOverride.class)
 class OrderServiceIT {
 
+    private static final String ETH = "ETH_USDC-PERPETUAL";
+
     @TestConfiguration
     static class RiskOverride {
         @Bean
@@ -98,6 +101,9 @@ class OrderServiceIT {
 
     @Autowired
     PositionRepository positions;
+
+    @Autowired
+    PositionService positionService;
 
     @Autowired
     QuoteCache quotes;
@@ -230,6 +236,49 @@ class OrderServiceIT {
         assertThat(order.source()).isEqualTo(OrderSource.KILL_SWITCH);
         assertThat(riskGate.calls()).isEqualTo(2);
         assertThat(positions.find(Venue.PAPER, btcId).orElseThrow().size()).isZero();
+    }
+
+    @Test
+    void paperTradesAnotherExchangeWithItsOwnContractTickAndPrice() {
+        long ethId = deribitEth();
+
+        Order buy = orderService.place(ethMarket("eth-buy", Side.BUY)).order();
+
+        assertThat(buy.state()).isEqualTo(OrderState.FILLED);
+        assertThat(buy.venue()).isEqualTo(Venue.PAPER);
+        assertThat(buy.instrumentId()).isEqualTo(ethId);
+        assertThat(buy.avgFillPrice()).isEqualByComparingTo("1559.06");
+        // 1 contract = 0.01 ETH, taker 0.05%.
+        assertThat(buy.fees()).isEqualByComparingTo("0.0077953");
+        // An open BTCUSD position next to it: each one is valued with its own contract.
+        orderService.place(market("btc-buy", Side.BUY, 2));
+        assertThat(positionService.views()).filteredOn(p -> p.symbol().equals(ETH)).singleElement()
+                .satisfies(p -> assertThat(p.unrealizedPnl()).isEqualByComparingTo("0.0094"));
+        assertThat(positionService.views()).filteredOn(p -> p.symbol().equals("BTCUSD")).singleElement()
+                .satisfies(p -> assertThat(p.unrealizedPnl()).isEqualByComparingTo("-0.02"));
+
+        Order sell = orderService.place(ethMarket("eth-sell", Side.SELL)).order();
+
+        assertThat(sell.avgFillPrice()).isEqualByComparingTo("1559.05");
+        Position flat = positions.find(Venue.PAPER, ethId).orElseThrow();
+        assertThat(flat.size()).isZero();
+        assertThat(flat.realizedPnl()).isEqualByComparingTo("-0.0001");
+        assertThat(positions.find(Venue.PAPER, btcId).orElseThrow().size()).isEqualTo(2);
+    }
+
+    @Test
+    void limitUsesTheTickOfItsOwnExchange() {
+        deribitEth();
+
+        assertBadRequest(ethLimit("eth-tick-1", "1500.005"));
+        // 0.01 is a full tick here, but not on BTCUSD (0.1).
+        Order resting = orderService.place(ethLimit("eth-tick-2", "1500.01")).order();
+        assertThat(resting.state()).isEqualTo(OrderState.ACKED);
+
+        ethQuote("1500.00", "1500.01");
+        matcher.run();
+
+        assertThat(orderService.details(resting.id()).orElseThrow().order().state()).isEqualTo(OrderState.FILLED);
     }
 
     @Test
@@ -477,6 +526,21 @@ class OrderServiceIT {
         @Autowired
         OrderService deltaOrderService;
 
+        /** An order for Delta must never carry a symbol that Delta does not know. */
+        @Test
+        void anotherExchangesSymbolIsRefusedBeforeAnythingIsStored() {
+            deribitEth();
+
+            assertThatThrownBy(() -> deltaOrderService.place(ethMarket("eth-delta", Side.BUY)))
+                    .isInstanceOfSatisfying(ApiException.class, e -> {
+                        assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+                        assertThat(e.getMessage()).isEqualTo(ETH + " can only be traded on PAPER in this mode");
+                    });
+
+            assertThat(orderCount()).isZero();
+            verify(deltaPrivateClient, never()).placeOrder(any());
+        }
+
         @Test
         void deltaTestnetModeRoutesOrdersToTheDeltaVenue() {
             when(deltaPrivateClient.placeOrder(any())).thenReturn(new DeltaOrder(
@@ -636,6 +700,29 @@ class OrderServiceIT {
     private void quote(String bid, String ask, Instant receivedAt) {
         quotes.put(new Quote("BTCUSD", new BigDecimal(bid), new BigDecimal(ask), new BigDecimal(bid), receivedAt,
                 receivedAt));
+    }
+
+    /** ETH on Deribit with a fresh quote: 1559.05 / 1559.06, mark 1560. Returns the instrument id. */
+    private long deribitEth() {
+        instruments.upsertAll(List.of(new Instrument(Venue.DERIBIT_TESTNET, ETH, 125057, "perpetual_futures",
+                new BigDecimal("0.01"), new BigDecimal("0.01"), BigDecimal.ONE, BigDecimal.ZERO, new BigDecimal("0.0005"),
+                true, clock.instant())));
+        ethQuote("1559.05", "1559.06");
+        return instruments.idOf(Venue.DERIBIT_TESTNET, ETH).orElseThrow();
+    }
+
+    private void ethQuote(String bid, String ask) {
+        Instant now = clock.instant();
+        quotes.put(new Quote(ETH, new BigDecimal(bid), new BigDecimal(ask), new BigDecimal("1560"), now, now));
+    }
+
+    private static OrderIntent ethMarket(String key, Side side) {
+        return new OrderIntent(key, ETH, side, OrderType.MARKET, 1, null, null, false, OrderSource.MANUAL, null);
+    }
+
+    private static OrderIntent ethLimit(String key, String price) {
+        return new OrderIntent(key, ETH, Side.BUY, OrderType.LIMIT, 1, new BigDecimal(price), TimeInForce.GTC, false,
+                OrderSource.MANUAL, null);
     }
 
     private List<OrderState> states(UUID orderId) {

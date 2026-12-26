@@ -3,17 +3,14 @@ package com.vajra.coreservice.marketdata;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
-import com.vajra.coreservice.connector.Candle;
-import com.vajra.coreservice.connector.ExchangeConnector;
 import com.vajra.coreservice.connector.Quote;
 import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.connector.delta.DeltaApiException;
-import com.vajra.coreservice.instrument.Instrument;
 import com.vajra.coreservice.testsupport.MutableClock;
+import com.vajra.coreservice.testsupport.StubConnector;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class QuotePollerTest {
@@ -24,14 +21,14 @@ class QuotePollerTest {
     private final MutableClock clock = new MutableClock(T0);
     private final QuoteCache cache = new QuoteCache(clock);
     private final SwitchableConnector connector = new SwitchableConnector();
-    private final QuotePoller poller = new QuotePoller(connector, cache, new MarketDataProperties(Set.of("BTCUSD", "ETHUSD")));
+    private final QuotePoller poller = new QuotePoller(cache);
 
     @Test
     void keepsOnlyEnabledSymbols() {
         connector.quotes = List.of(QuoteCacheTest.quote("BTCUSD", T0), QuoteCacheTest.quote("ETHUSD", T0),
                 QuoteCacheTest.quote("SOLUSD", T0));
 
-        poller.poll();
+        poller.poll(connector);
 
         assertThat(cache.fresh("BTCUSD", MAX_AGE)).isPresent();
         assertThat(cache.fresh("ETHUSD", MAX_AGE)).isPresent();
@@ -41,26 +38,20 @@ class QuotePollerTest {
     @Test
     void pollFailureKeepsLastQuoteAndDoesNotThrow() {
         connector.quotes = List.of(QuoteCacheTest.quote("BTCUSD", T0));
-        poller.poll();
+        poller.poll(connector);
         connector.failure = new DeltaApiException("down", false, null);
         clock.advance(Duration.ofSeconds(2));
 
-        assertThatCode(poller::poll).doesNotThrowAnyException();
+        assertThatCode(() -> poller.poll(connector)).doesNotThrowAnyException();
         assertThat(cache.fresh("BTCUSD", MAX_AGE)).map(Quote::receivedAt).contains(T0);
     }
 
-    private static final class SwitchableConnector implements ExchangeConnector {
+    private static final class SwitchableConnector extends StubConnector {
         List<Quote> quotes = List.of();
         RuntimeException failure;
 
-        @Override
-        public Venue venue() {
-            return Venue.DELTA_TESTNET;
-        }
-
-        @Override
-        public List<Instrument> instruments(Set<String> enabledSymbols) {
-            return List.of();
+        SwitchableConnector() {
+            super(Venue.DELTA_TESTNET, "BTCUSD", "ETHUSD");
         }
 
         @Override
@@ -69,11 +60,6 @@ class QuotePollerTest {
                 throw failure;
             }
             return quotes;
-        }
-
-        @Override
-        public List<Candle> candles1m(String symbol, Instant from, Instant to) {
-            return List.of();
         }
     }
 }

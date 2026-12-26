@@ -1,0 +1,41 @@
+{
+ "jsonrpc": "2.0",
+ "result": {
+  "timestamp": 1798266052035,
+  "state": "open",
+  "stats": {
+   "high": 1624.53,
+   "low": 1552.09,
+   "volume": 1087.2094,
+   "price_change": -0.89,
+   "volume_delayed": 0.0,
+   "volume_realtime": 1087.2094,
+   "volume_delayed_usd": 0.0,
+   "volume_realtime_usd": 1727074.0,
+   "volume_usd": 1727074.0,
+   "volume_delayed_notional": 0.0,
+   "volume_notional": 1727320.818849,
+   "volume_realtime_notional": 1727320.818849
+  },
+  "instrument_name": "ETH_USDC-PERPETUAL",
+  "index_price": 1558.84,
+  "last_price": 1559.03,
+  "settlement_price": 1578.81,
+  "min_price": 1403.18,
+  "max_price": 1715.0,
+  "open_interest": 946932.6736,
+  "mark_price": 1559.09,
+  "interest_value": 415885.22558999876,
+  "best_ask_price": 1559.06,
+  "best_bid_price": 1559.05,
+  "current_funding": 0.0,
+  "estimated_delivery_price": 1558.84,
+  "funding_8h": 0.0,
+  "best_ask_amount": 1000.0,
+  "best_bid_amount": 1000.0
+ },
+ "usIn": 1798266052504125,
+ "usOut": 1798266052504313,
+ "usDiff": 188,
+ "testnet": true
+}

@@ -17,14 +17,6 @@ import {
   RiskLimit,
   RiskRejection,
   RiskStatus,
-  DriftReport,
-  ModelComparison,
-  MomentumDecision,
-  MomentumSummary,
-  PaperDecision,
-  PaperSummary,
-  ShadowDecision,
-  ShadowSummary,
   Position,
   Quote,
   SymbolFill,
@@ -106,41 +98,6 @@ export class ApiService {
     return this.get(`/alerts?limit=${limit}`);
   }
 
-  shadowSummary(): Promise<ShadowSummary> {
-    return this.get('/shadow/summary');
-  }
-
-  /** Newest first. */
-  shadowDecisions(limit = 20): Promise<ShadowDecision[]> {
-    return this.get(`/shadow/decisions?limit=${limit}`);
-  }
-
-  shadowDrift(): Promise<DriftReport> {
-    return this.get('/shadow/drift');
-  }
-
-  shadowComparison(): Promise<ModelComparison> {
-    return this.get('/shadow/comparison');
-  }
-
-  momentumSummary(): Promise<MomentumSummary> {
-    return this.get('/momentum/summary');
-  }
-
-  /** Newest day first. */
-  momentumDecisions(symbol: string, limit = 30): Promise<MomentumDecision[]> {
-    return this.get(`/momentum/decisions?symbol=${encodeURIComponent(symbol)}&limit=${limit}`);
-  }
-
-  paperSummary(): Promise<PaperSummary> {
-    return this.get('/paper/summary');
-  }
-
-  /** Newest first, across every deployed pin. */
-  paperDecisions(limit = 20): Promise<PaperDecision[]> {
-    return this.get(`/paper/decisions?limit=${limit}`);
-  }
-
   /** Rejects with HttpErrorResponse (any non-2xx) or a TimeoutError; the caller decides what "unknown" means. */
   async placeOrder(idempotencyKey: string, body: PlaceOrderBody): Promise<PlaceOrderResult> {
     const response = await this.send(
@@ -180,7 +137,8 @@ export class ApiService {
     return response.body as RiskActionResult;
   }
 
-  private async get<T>(path: string): Promise<T> {
+  /** One snapshot read by path under /api/v1. */
+  async get<T>(path: string): Promise<T> {
     return (await this.send(this.http.get<T>(`${API}${path}`, { observe: 'response' }))).body as T;
   }
 

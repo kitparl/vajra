@@ -5,8 +5,10 @@ import com.vajra.coreservice.connector.ExchangeConnector;
 import com.vajra.coreservice.connector.Quote;
 import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.instrument.Instrument;
+import com.vajra.coreservice.marketdata.MarketDataProperties;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
@@ -19,11 +21,18 @@ public class DeltaConnector implements ExchangeConnector {
     /** Delta order sizes are whole contracts; the products API has no min-size field (checked 2026-11-21). */
     private static final BigDecimal MIN_SIZE = BigDecimal.ONE;
 
+    /** Delta returns at most 2000 candles per call. */
+    private static final Duration MAX_CANDLE_WINDOW = Duration.ofMinutes(2000);
+
+    private static final Duration QUOTE_INTERVAL = Duration.ofSeconds(2);
+
     private final DeltaPublicClient client;
+    private final MarketDataProperties properties;
     private final Clock clock;
 
-    public DeltaConnector(DeltaPublicClient client, Clock clock) {
+    public DeltaConnector(DeltaPublicClient client, MarketDataProperties properties, Clock clock) {
         this.client = client;
+        this.properties = properties;
         this.clock = clock;
     }
 
@@ -33,11 +42,26 @@ public class DeltaConnector implements ExchangeConnector {
     }
 
     @Override
-    public List<Instrument> instruments(Set<String> enabledSymbols) {
+    public Set<String> symbols() {
+        return properties.symbols();
+    }
+
+    @Override
+    public Duration maxCandleWindow() {
+        return MAX_CANDLE_WINDOW;
+    }
+
+    @Override
+    public Duration quoteInterval() {
+        return QUOTE_INTERVAL;
+    }
+
+    @Override
+    public List<Instrument> instruments() {
         Instant now = clock.instant();
         return client.livePerpetuals().stream()
                 .map(p -> new Instrument(venue(), p.symbol(), p.id(), p.contractType(), p.contractValue(), p.tickSize(),
-                        MIN_SIZE, p.makerCommissionRate(), p.takerCommissionRate(), enabledSymbols.contains(p.symbol()), now))
+                        MIN_SIZE, p.makerCommissionRate(), p.takerCommissionRate(), symbols().contains(p.symbol()), now))
                 .toList();
     }
 

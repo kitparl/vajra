@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { ApiService } from '../data/api.service';
+import { ModelsApi } from '../data/models-api.service';
 import { ModelComparison, MomentumDecision, MomentumSummary } from '../data/models';
 import { TrialsPanelComponent } from './trials-panel.component';
 
@@ -59,7 +59,7 @@ async function render(sum: MomentumSummary | Error, rows: MomentumDecision[] = [
     momentumDecisions: async () => rows,
     shadowComparison: rejectOr(compared),
   };
-  TestBed.configureTestingModule({ providers: [{ provide: ApiService, useValue: api }] });
+  TestBed.configureTestingModule({ providers: [{ provide: ModelsApi, useValue: api }] });
   const fixture = TestBed.createComponent(TrialsPanelComponent);
   fixture.detectChanges();
   await fixture.whenStable();

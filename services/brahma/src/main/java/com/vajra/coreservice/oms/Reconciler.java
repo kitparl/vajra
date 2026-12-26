@@ -246,7 +246,7 @@ public class Reconciler {
     }
 
     private Instrument instrumentOf(Order order) {
-        return instruments.find(OrderService.INSTRUMENT_VENUE, order.symbol())
+        return instruments.find(order.instrumentId())
                 .orElseThrow(() -> new IllegalStateException("instrument " + order.symbol() + " missing"));
     }
 }

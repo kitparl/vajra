@@ -274,6 +274,56 @@ export interface ShadowDecision {
   net_pnl: string | null;
 }
 
+/** loaded false without a reason: the model is switched off. */
+export interface ModelState {
+  name: string | null;
+  version: number | null;
+  loaded: boolean;
+  reason: string | null;
+}
+
+export type ComparisonVerdict = 'not_enough_data' | 'no_clear_difference' | 'challenger_better' | 'champion_better';
+
+/** Champion against challenger shadow model, over the entries both decided on; nets are decimal strings. */
+export interface ModelComparison {
+  champion: ModelState;
+  challenger: ModelState;
+  verdict: ComparisonVerdict;
+  days: number;
+  pairs: number;
+  disagreements: number;
+  champion_net: string;
+  challenger_net: string;
+  difference: string;
+  needed: { days: number; disagreements: number };
+}
+
+/** The momentum paper trial. Days are UTC dates (`yyyy-MM-dd`); missing_days are due without a decision, oldest first. */
+export interface MomentumSummary {
+  enabled: boolean;
+  running: boolean;
+  reason: string | null;
+  symbol: string;
+  trial: { start: string; end: string; days_done: number; days: number };
+  missing_days: string[];
+}
+
+export interface MomentumDecision {
+  symbol: string;
+  day: string;
+  decided_at: string;
+  /** Decimal strings; null when the day was skipped. */
+  close: string | null;
+  close_28d_ago: string | null;
+  target: number | null;
+  position: number;
+  /** The open position is a long that momentum bought. */
+  owned: boolean;
+  action: 'BUY' | 'SELL' | 'NONE' | 'SKIPPED';
+  signal_id: string | null;
+  reason: string | null;
+}
+
 export type DriftStatus = 'no_reference' | 'insufficient_data' | 'ok' | 'warn' | 'alert';
 
 export interface FeatureDrift {

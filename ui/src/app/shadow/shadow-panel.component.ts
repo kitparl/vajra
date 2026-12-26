@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { formatPnl } from '../data/format-number';
 import { ShadowGroup } from '../data/models';
 import { ShadowService } from './shadow.service';
 
@@ -23,12 +24,6 @@ export function formatIstDateTime(iso: string): string {
   const d = parts.find((p) => p.type === 'day')!.value;
   const m = MONTHS[Number(parts.find((p) => p.type === 'month')!.value) - 1];
   return `${d} ${m} ${clock.format(at)}`;
-}
-
-/** Money strings can be long or in exponent form ("0E-8"), so parse and fix at 2 dp. */
-export function formatPnl(value: string | null): string {
-  const n = value === null ? NaN : Number(value);
-  return Number.isFinite(n) ? n.toFixed(2) : '—';
 }
 
 export function formatWinRate(value: string | null): string {

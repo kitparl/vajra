@@ -18,6 +18,9 @@ import {
   RiskRejection,
   RiskStatus,
   DriftReport,
+  ModelComparison,
+  MomentumDecision,
+  MomentumSummary,
   PaperDecision,
   PaperSummary,
   ShadowDecision,
@@ -114,6 +117,19 @@ export class ApiService {
 
   shadowDrift(): Promise<DriftReport> {
     return this.get('/shadow/drift');
+  }
+
+  shadowComparison(): Promise<ModelComparison> {
+    return this.get('/shadow/comparison');
+  }
+
+  momentumSummary(): Promise<MomentumSummary> {
+    return this.get('/momentum/summary');
+  }
+
+  /** Newest day first. */
+  momentumDecisions(symbol: string, limit = 30): Promise<MomentumDecision[]> {
+    return this.get(`/momentum/decisions?symbol=${encodeURIComponent(symbol)}&limit=${limit}`);
   }
 
   paperSummary(): Promise<PaperSummary> {

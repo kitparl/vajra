@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Read-only passthrough of core, risk and signal (shadow, drift, paper filter) data for the terminal UI. Bodies stay JSON nodes. */
+/** Read-only passthrough of core, risk and signal (shadow, drift, paper filter, momentum trial) data for the terminal UI. Bodies stay JSON nodes. */
 @RestController
 class ReadController {
 
@@ -102,6 +102,21 @@ class ReadController {
     @GetMapping("/api/v1/shadow/drift")
     JsonNode shadowDrift() {
         return signal.shadowDrift();
+    }
+
+    @GetMapping("/api/v1/shadow/comparison")
+    JsonNode shadowComparison() {
+        return signal.shadowComparison();
+    }
+
+    @GetMapping("/api/v1/momentum/summary")
+    JsonNode momentumSummary() {
+        return signal.momentumSummary();
+    }
+
+    @GetMapping("/api/v1/momentum/decisions")
+    JsonNode momentumDecisions(@RequestParam(required = false) String symbol, @RequestParam(required = false) String limit) {
+        return signal.momentumDecisions(symbol, limit);
     }
 
     @GetMapping("/api/v1/paper/summary")

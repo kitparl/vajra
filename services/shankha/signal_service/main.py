@@ -26,7 +26,7 @@ from signal_service.alerts import (
     AlertOutbox,
 )
 from signal_service.heartbeat import Heartbeat
-from signal_service.momentum_api import momentum_router
+from signal_service.momentum_api import MomentumState, momentum_router
 from signal_service.momentum_runner import MomentumRunner
 from signal_service.momentum_store import MomentumStore
 from signal_service.paper_api import paper_router
@@ -140,8 +140,9 @@ def _load_paper(strategy: StrategySettings, engine: Engine) -> PaperState:
     return PaperState(enabled=True, pin=pin, reason=reason)
 
 
-def _load_momentum(strategy: StrategySettings, trading_mode: str, engine: Engine) -> MomentumSettings | None:
-    """None when the trial is off. A setting that does not allow it raises one alert and never stops the service."""
+def _load_momentum(strategy: StrategySettings, trading_mode: str, engine: Engine) -> MomentumState:
+    """A setting that does not allow the trial raises one alert and never stops the service."""
+    settings: MomentumSettings | None = None
     try:
         settings = MomentumSettings()
     except ValidationError as error:
@@ -149,7 +150,7 @@ def _load_momentum(strategy: StrategySettings, trading_mode: str, engine: Engine
         reason = "invalid settings"
     else:
         if settings.momentum == "disabled":
-            return None
+            return MomentumState(settings=settings)
         if trading_mode != "PAPER":
             reason = f"TRADING_MODE is {trading_mode}, only PAPER is allowed"
         elif strategy.strategy != "sma_cross":
@@ -157,13 +158,13 @@ def _load_momentum(strategy: StrategySettings, trading_mode: str, engine: Engine
         elif settings.momentum_symbol == strategy.sma_symbol:
             reason = f"SMA trades {strategy.sma_symbol} already and core keeps one position per symbol"
         else:
-            return settings
+            return MomentumState(enabled=True, settings=settings)
     log.error("momentum is off: %s", reason)
     try:
         AlertOutbox(engine).insert(_utc_now(), MOMENTUM_UNAVAILABLE, WARN, f"momentum is off: {reason}")
     except Exception:
         log.exception("could not store MOMENTUM_UNAVAILABLE alert")
-    return None
+    return MomentumState(enabled=True, settings=settings, reason=reason)
 
 
 def create_app(
@@ -181,7 +182,8 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        momentum = _load_momentum(strategy_settings, heartbeat_settings.trading_mode, engine)
+        app.state.momentum = _load_momentum(strategy_settings, heartbeat_settings.trading_mode, engine)
+        momentum = app.state.momentum.settings if app.state.momentum.running else None
         if strategy_settings.strategy == "none":
             yield
             return
@@ -245,6 +247,7 @@ def create_app(
     app.state.challenger = ShadowState(enabled=False, model=None, reason=None)
     app.state.shadow_store = ShadowStore(engine)
     app.state.tasks = []
+    app.state.momentum = MomentumState()  # replaced at start-up
     app.state.momentum_store = MomentumStore(engine)
     app.include_router(momentum_router())
     app.include_router(health_router(engine))

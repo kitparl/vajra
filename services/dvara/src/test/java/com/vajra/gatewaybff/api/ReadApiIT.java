@@ -198,6 +198,51 @@ class ReadApiIT {
     }
 
     @Test
+    void trialsRequireLogin() throws Exception {
+        Client client = new Client(port);
+        for (String path : List.of("/api/v1/shadow/comparison", "/api/v1/momentum/summary", "/api/v1/momentum/decisions")) {
+            assertThat(client.get(path).statusCode()).as(path).isEqualTo(401);
+        }
+    }
+
+    @Test
+    void shadowComparisonPassesThrough() throws Exception {
+        String body = "{\"verdict\":\"not_enough_data\",\"difference\":\"0.2909\"}";
+        SIGNAL_ROUTES.put("/api/v1/shadow/comparison", new StubResponse(200, body));
+        Client client = loggedIn();
+
+        HttpResponse<String> response = client.get("/api/v1/shadow/comparison");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo(body);
+        assertThat(SIGNAL_AUTH_HEADERS).containsExactly("null");
+    }
+
+    @Test
+    void momentumSummaryPassesThrough() throws Exception {
+        String body = "{\"enabled\":true,\"missing_days\":[\"2026-12-27\"]}";
+        SIGNAL_ROUTES.put("/api/v1/momentum/summary", new StubResponse(200, body));
+        Client client = loggedIn();
+
+        HttpResponse<String> response = client.get("/api/v1/momentum/summary");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo(body);
+    }
+
+    @Test
+    void momentumDecisionsPassesParameters() throws Exception {
+        SIGNAL_ROUTES.put("/api/v1/momentum/decisions?symbol=ETHUSD&limit=5", new StubResponse(200, "[{\"action\":\"NONE\"}]"));
+        SIGNAL_ROUTES.put("/api/v1/momentum/decisions", new StubResponse(200, "[]"));
+        SIGNAL_ROUTES.put("/api/v1/momentum/decisions?limit=999", new StubResponse(422, "{\"detail\":\"bad\"}"));
+        Client client = loggedIn();
+
+        assertThat(client.get("/api/v1/momentum/decisions?symbol=ETHUSD&limit=5").body()).isEqualTo("[{\"action\":\"NONE\"}]");
+        assertThat(client.get("/api/v1/momentum/decisions").body()).isEqualTo("[]");
+        assertThat(client.get("/api/v1/momentum/decisions?limit=999").statusCode()).isEqualTo(422);
+    }
+
+    @Test
     void forwardsPositionsVerbatim() throws Exception {
         String body = "[{\"symbol\":\"BTCUSD\",\"qty\":\"0.5\",\"avgPrice\":\"100000.10\"}]";
         CORE_ROUTES.put("/api/v1/positions", new StubResponse(200, body));

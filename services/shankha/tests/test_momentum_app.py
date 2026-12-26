@@ -89,3 +89,54 @@ def test_decisions_endpoint(settings: DatabaseSettings, engine: Engine) -> None:
         (row,) = client.get("/api/v1/momentum/decisions").json()
         assert client.get("/api/v1/momentum/decisions?limit=401").status_code == 422
     assert (row["symbol"], row["day"], row["target"], row["action"]) == ("ETHUSD", "2026-02-28", 0, "NONE")
+
+
+def _summary(settings: DatabaseSettings) -> dict[str, object]:
+    app = create_app(
+        settings, HeartbeatSettings(kafka_bootstrap="localhost:1"), StrategySettings(core_base_url="http://unused")
+    )
+    with TestClient(app) as client:
+        return client.get("/api/v1/momentum/summary").json()
+
+
+def test_summary_when_off(settings: DatabaseSettings, engine: Engine) -> None:
+    body = _summary(settings)
+    assert (body["enabled"], body["running"], body["reason"], body["symbol"]) == (False, False, None, "ETHUSD")
+
+
+def test_summary_when_running(settings: DatabaseSettings, engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MOMENTUM", "enabled")
+    monkeypatch.setenv("MOMENTUM_SYMBOL", "SOLUSD")
+    body = _summary(settings)
+    assert (body["enabled"], body["running"], body["reason"], body["symbol"]) == (True, True, None, "SOLUSD")
+    trial = body["trial"]
+    assert isinstance(trial, dict)
+    assert (trial["start"], trial["end"], trial["days"]) == ("2026-12-25", "2027-06-25", 182)
+
+
+def test_summary_says_why_it_was_refused(
+    settings: DatabaseSettings, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MOMENTUM", "enabled")
+    monkeypatch.setenv("MOMENTUM_SYMBOL", "BTCUSD")
+    body = _summary(settings)
+    assert (body["enabled"], body["running"]) == (True, False)
+    assert "SMA trades BTCUSD already" in str(body["reason"])
+
+
+def test_summary_with_invalid_settings(
+    settings: DatabaseSettings, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MOMENTUM", "yes")
+    body = _summary(settings)
+    assert (body["enabled"], body["running"], body["reason"]) == (True, False, "invalid settings")
+
+
+def test_summary_knows_a_decided_day(settings: DatabaseSettings, engine: Engine) -> None:
+    day = date(2026, 12, 24)
+    assert str(day) in _summary(settings)["missing_days"]  # type: ignore[operator]
+    decided = datetime(2026, 12, 25, 0, 2, tzinfo=UTC)
+    MomentumStore(engine).record(
+        Decision("ETHUSD", day, decided, None, None, None, 0, False, "SKIPPED", None, "no candle"), None
+    )
+    assert str(day) not in _summary(settings)["missing_days"]  # type: ignore[operator]

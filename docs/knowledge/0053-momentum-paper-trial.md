@@ -46,4 +46,4 @@ status: current
 - About 10 to 12 trades in six months: weak evidence either way.
 - If ETH is bought by hand on top of momentum's long, or on the day it sold, momentum takes that position for its own and sells it too.
 - When the laptop sleeps at midnight the order comes later in the day than the score assumes.
-- No terminal panel; orders and the position show in the existing screens.
+- The terminal shows the decisions since 0054; the score is still the command only.

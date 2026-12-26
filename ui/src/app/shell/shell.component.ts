@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, Type, ViewContainerRef, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, Signal, Type, ViewContainerRef, WritableSignal, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { AlertsPanelComponent } from '../alerts/alerts-panel.component';
 import { AlertsService } from '../alerts/alerts.service';
 import { ChartComponent } from '../chart/chart.component';
@@ -10,7 +10,7 @@ import { TicketComponent } from '../ticket/ticket.component';
 import { WatchlistComponent } from '../watchlist/watchlist.component';
 import { TopBarComponent } from './top-bar.component';
 
-const PANELS = ['Watchlist', 'Chart', 'Ticket', 'Orders', 'Positions', 'Risk', 'Alerts', 'Shadow'] as const;
+const PANELS = ['Watchlist', 'Chart', 'Ticket', 'Orders', 'Positions', 'Risk', 'Alerts', 'Shadow', 'Trials'] as const;
 type Panel = (typeof PANELS)[number];
 
 @Component({
@@ -40,6 +40,9 @@ type Panel = (typeof PANELS)[number];
             @case ('Shadow') {
               <ng-container #shadowHost /> @if (!shadowLoaded()) { <p class="muted">Loading shadow…</p> }
             }
+            @case ('Trials') {
+              <ng-container #trialsHost /> @if (!trialsLoaded()) { <p class="muted">Loading trials…</p> }
+            }
             @default { <p class="muted">Coming soon</p> }
           }
         </section>
@@ -48,8 +51,8 @@ type Panel = (typeof PANELS)[number];
   `,
   styles: `
     :host { display: flex; flex-direction: column; min-height: 100dvh; }
-    .tabs { display: flex; border-bottom: 1px solid var(--border); background: var(--surface); }
-    .tabs button { flex: 1; padding: var(--space-3); background: none; border: 0;
+    .tabs { display: flex; overflow-x: auto; border-bottom: 1px solid var(--border); background: var(--surface); }
+    .tabs button { flex: 1 0 auto; padding: var(--space-3); background: none; border: 0;
       border-bottom: 2px solid transparent; cursor: pointer; }
     .tabs button[aria-pressed='true'] { border-bottom-color: var(--accent); font-weight: 700; }
     .grid { flex: 1; padding: var(--space-3); }
@@ -61,8 +64,8 @@ type Panel = (typeof PANELS)[number];
     @media (min-width: 1024px) {
       .tabs { display: none; }
       .grid { display: grid; gap: var(--space-3); grid-template-columns: 260px 1fr 360px;
-        grid-template-rows: auto 1fr 1fr auto auto auto;
-        grid-template-areas: 'watch chart ticket' 'watch chart orders' 'watch chart positions' 'risk risk risk' 'alerts alerts alerts' 'shadow shadow shadow'; }
+        grid-template-rows: auto 1fr 1fr auto auto auto auto;
+        grid-template-areas: 'watch chart ticket' 'watch chart orders' 'watch chart positions' 'risk risk risk' 'alerts alerts alerts' 'shadow shadow shadow' 'trials trials trials'; }
       .panel { display: block; }
       .watchlist { grid-area: watch; }
       .chart { grid-area: chart; }
@@ -72,16 +75,18 @@ type Panel = (typeof PANELS)[number];
       .risk { grid-area: risk; }
       .alerts { grid-area: alerts; }
       .shadow { grid-area: shadow; }
+      .trials { grid-area: trials; }
     }
   `,
 })
 export class ShellComponent {
   protected readonly panels = PANELS;
   protected readonly active = signal<Panel>('Watchlist');
-  /** Shadow is a lazy chunk to keep the initial bundle under budget; null until it has loaded. */
+  /** Shadow and Trials are lazy chunks to keep the initial bundle under budget. */
   protected readonly shadowLoaded = signal(false);
-  private readonly shadowType = signal<Type<unknown> | null>(null);
+  protected readonly trialsLoaded = signal(false);
   private readonly shadowHost = viewChild('shadowHost', { read: ViewContainerRef });
+  private readonly trialsHost = viewChild('trialsHost', { read: ViewContainerRef });
 
   constructor() {
     const alerts = inject(AlertsService);
@@ -91,17 +96,24 @@ export class ShellComponent {
         alerts.markSeen();
       }
     });
-    void import('../shadow/shadow-panel.component').then((m) => this.shadowType.set(m.ShadowPanelComponent));
-    effect(() => {
-      const type = this.shadowType();
-      const host = this.shadowHost();
-      if (type && host && !untracked(this.shadowLoaded)) {
-        host.createComponent(type);
-        this.shadowLoaded.set(true);
-      }
-    });
+    this.mountLazy(import('../shadow/shadow-panel.component').then((m) => m.ShadowPanelComponent), this.shadowHost, this.shadowLoaded);
+    this.mountLazy(import('../trials/trials-panel.component').then((m) => m.TrialsPanelComponent), this.trialsHost, this.trialsLoaded);
     const live = inject(LiveService);
     live.connect();
     inject(DestroyRef).onDestroy(() => live.disconnect());
+  }
+
+  /** Creates the panel in its host once both the chunk and the host are there. */
+  private mountLazy(chunk: Promise<Type<unknown>>, host: Signal<ViewContainerRef | undefined>, loaded: WritableSignal<boolean>): void {
+    const type = signal<Type<unknown> | null>(null);
+    void chunk.then((t) => type.set(t));
+    effect(() => {
+      const panel = type();
+      const container = host();
+      if (panel && container && !untracked(loaded)) {
+        container.createComponent(panel);
+        loaded.set(true);
+      }
+    });
   }
 }

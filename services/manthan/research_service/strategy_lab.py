@@ -21,6 +21,7 @@ from vajra_common.db import create_engine_from
 from vajra_common.settings import DatabaseSettings
 from vajra_strategies import Candle
 from vajra_strategies.targets import Breakout, MeanReversion, Momentum, SmaBaseline, TargetStrategy
+from vajra_strategies.trials import MOMENTUM_TRIAL
 
 from research_service.bars import to_bars
 from research_service.delta_history import SYMBOLS
@@ -34,7 +35,7 @@ from research_service.target_backtest import Costs, LabResult, MissingFunding, r
 Period = tuple[datetime, datetime]
 DEVELOPMENT: Period = (datetime(2024, 9, 1, tzinfo=UTC), datetime(2026, 6, 25, tzinfo=UTC))
 LOCKED: Period = (datetime(2026, 6, 25, tzinfo=UTC), datetime(2026, 12, 25, tzinfo=UTC))
-FORWARD: Period = (datetime(2026, 12, 25, tzinfo=UTC), datetime(2027, 6, 25, tzinfo=UTC))
+FORWARD: Period = MOMENTUM_TRIAL
 TRIAL_SYMBOL = "ETHUSD"  # the one momentum trades on paper
 MIN_EQUAL_TARGETS = 0.95
 OPENING_PHASES = ("development", "long_history")  # the newest run of either must have passed

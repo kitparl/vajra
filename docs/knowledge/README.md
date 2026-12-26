@@ -64,6 +64,7 @@ High-level design, service responsibilities, important flows, strategies, concep
 | 0051 | Strategy Lab part 2: seven tries compared, none passed | decision |
 | 0052 | Momentum on long history: long only passes, narrowly | decision |
 | 0053 | Momentum paper trial: daily orders on ETH, score on production prices | decision |
+| 0054 | Terminal Trials panel: momentum trial and champion vs challenger | decision |
 
 ## Hinglish topic notes (beginner friendly)
 Numbered files above are the formal design record. The **topic folders** below explain the same ideas in simple Hinglish so that everyone can understand easily. Read them in this order if you are new.

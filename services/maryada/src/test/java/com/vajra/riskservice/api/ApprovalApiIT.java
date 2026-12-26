@@ -59,7 +59,8 @@ class ApprovalApiIT {
     private static String body(String clientOrderId, long size) {
         return """
                 {"clientOrderId":"%s","venue":"PAPER","symbol":"BTCUSD","side":"BUY","size":%d,
-                 "orderType":"MARKET","reduceOnly":false,"source":"MANUAL","currentPosition":0,"dayPnl":"-1.25"}"""
+                 "orderType":"MARKET","reduceOnly":false,"source":"MANUAL","currentPosition":0,"dayPnl":"-1.25",
+                 "openBuySize":2,"openSellSize":1,"contractUsd":"49.28","otherExposureUsd":"1.75"}"""
                 .formatted(clientOrderId, size);
     }
 
@@ -112,6 +113,35 @@ class ApprovalApiIT {
 
         assertThat(approve(open).body()).contains("\"decision\":\"REJECTED\"").contains("DAILY_PNL_UNKNOWN");
         assertThat(approve(close).body()).contains("\"decision\":\"APPROVED\"");
+    }
+
+    @Test
+    void theDecisionIsStoredWithTheExposureItWasBasedOn() throws Exception {
+        approve(body("x-1", 1));
+        HttpResponse<String> tooMuch = approve(body("x-2", 1).replace("1.75", "2.17"));
+
+        assertThat(tooMuch.body()).contains("\"decision\":\"REJECTED\"").contains("TOTAL_EXPOSURE_LIMIT");
+        Map<String, Object> row = jdbc.sql("select approved, open_buy_size, open_sell_size, contract_usd, "
+                + "other_exposure_usd from risk_decision where client_order_id = 'x-1'").query().singleRow();
+        assertThat(row).containsEntry("approved", true).containsEntry("open_buy_size", 2L)
+                .containsEntry("open_sell_size", 1L).containsEntry("contract_usd", new BigDecimal("49.28"))
+                .containsEntry("other_exposure_usd", new BigDecimal("1.75"));
+    }
+
+    @Test
+    void anOlderCoreThatSendsNoExposureCanOnlyClose() throws Exception {
+        String full = body("y-1", 1);
+        String open = full.substring(0, full.lastIndexOf(",\n")) + "}";
+        String close = open.replace("\"BUY\"", "\"SELL\"").replace("\"currentPosition\":0", "\"currentPosition\":1");
+
+        assertThat(approve(open).body()).contains("\"decision\":\"REJECTED\"").contains("EXPOSURE_UNKNOWN");
+        assertThat(approve(close).body()).contains("\"decision\":\"APPROVED\"");
+    }
+
+    @Test
+    void negativeOpenOrderSizeIsABadRequest() throws Exception {
+        assertThat(approve(body("z-1", 1).replace("\"openBuySize\":2", "\"openBuySize\":-1")).statusCode()).isEqualTo(400);
+        assertThat(rows()).isZero();
     }
 
     @Test

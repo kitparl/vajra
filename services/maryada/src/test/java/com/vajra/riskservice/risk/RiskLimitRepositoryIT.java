@@ -28,7 +28,7 @@ class RiskLimitRepositoryIT {
 
     @Test
     void seededLimitsLoad() {
-        assertThat(repository.load()).isEqualTo(new RiskLimits(1, 5, 10, 10));
+        assertThat(repository.load()).isEqualTo(new RiskLimits(1, 5, 10, 10, 150));
     }
 
     @Test

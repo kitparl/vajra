@@ -20,9 +20,11 @@ public class RiskDecisionRepository {
     public void insert(UUID id, ApprovalRequest r, Verdict verdict, Instant at) {
         jdbc.sql("""
                         insert into risk_decision (id, client_order_id, venue, symbol, side, size, order_type,
-                            limit_price, reduce_only, source, current_position, day_pnl, approved, reason, decided_at)
+                            limit_price, reduce_only, source, current_position, day_pnl,
+                            open_buy_size, open_sell_size, contract_usd, other_exposure_usd, approved, reason, decided_at)
                         values (:id, :clientOrderId, :venue, :symbol, :side, :size, :orderType,
-                            :limitPrice, :reduceOnly, :source, :currentPosition, :dayPnl, :approved, :reason, :at)""")
+                            :limitPrice, :reduceOnly, :source, :currentPosition, :dayPnl,
+                            :openBuySize, :openSellSize, :contractUsd, :otherExposureUsd, :approved, :reason, :at)""")
                 .param("id", id)
                 .param("clientOrderId", r.clientOrderId())
                 .param("venue", r.venue())
@@ -35,6 +37,10 @@ public class RiskDecisionRepository {
                 .param("source", r.source())
                 .param("currentPosition", r.currentPosition())
                 .param("dayPnl", r.dayPnl())
+                .param("openBuySize", r.openBuySize())
+                .param("openSellSize", r.openSellSize())
+                .param("contractUsd", r.contractUsd())
+                .param("otherExposureUsd", r.otherExposureUsd())
                 .param("approved", verdict.approved())
                 .param("reason", verdict.reason())
                 .param("at", Timestamp.from(at))

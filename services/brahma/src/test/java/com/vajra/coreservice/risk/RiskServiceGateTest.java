@@ -1,6 +1,8 @@
 package com.vajra.coreservice.risk;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
@@ -21,6 +23,8 @@ import com.vajra.coreservice.oms.Side;
 import com.vajra.coreservice.oms.TimeInForce;
 import com.vajra.coreservice.position.DailyPnl;
 import com.vajra.coreservice.position.DailyPnlService;
+import com.vajra.coreservice.position.Exposure;
+import com.vajra.coreservice.position.ExposureService;
 import com.vajra.coreservice.position.Position;
 import com.vajra.coreservice.position.PositionRepository;
 import java.io.IOException;
@@ -34,6 +38,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -51,6 +56,7 @@ class RiskServiceGateTest {
 
     private final PositionRepository positions = mock(PositionRepository.class);
     private final DailyPnlService dailyPnl = mock(DailyPnlService.class);
+    private final ExposureService exposure = mock(ExposureService.class);
     private MockRestServiceServer server;
     private RiskServiceGate gate;
 
@@ -58,7 +64,8 @@ class RiskServiceGateTest {
     void setUp() {
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
-        gate = new RiskServiceGate(builder, BASE_URL, TOKEN, positions, dailyPnl);
+        gate = new RiskServiceGate(builder, BASE_URL, TOKEN, positions, dailyPnl, exposure);
+        when(exposure.around(any())).thenReturn(new Exposure(2, 3, new BigDecimal("49.28"), new BigDecimal("15.75")));
         when(dailyPnl.today(Venue.PAPER))
                 .thenReturn(new DailyPnl(Venue.PAPER, LocalDate.parse("2026-11-21"), new BigDecimal("-1.25")));
         when(positions.find(Venue.PAPER, INSTRUMENT_ID)).thenReturn(Optional.empty());
@@ -73,7 +80,8 @@ class RiskServiceGateTest {
                 .andExpect(content().json("""
                         {"clientOrderId":"cid-1","venue":"PAPER","symbol":"BTCUSD","side":"BUY","size":1,
                          "orderType":"LIMIT","limitPrice":50000.5,"reduceOnly":false,"source":"MANUAL",
-                         "currentPosition":-3,"dayPnl":-1.25}""", JsonCompareMode.STRICT))
+                         "currentPosition":-3,"dayPnl":-1.25,"openBuySize":2,"openSellSize":3,
+                         "contractUsd":49.28,"otherExposureUsd":15.75}""", JsonCompareMode.STRICT))
                 .andRespond(withSuccess(answer("APPROVED", null), MediaType.APPLICATION_JSON));
 
         RiskDecision decision = gate.approve(order());
@@ -94,6 +102,30 @@ class RiskServiceGateTest {
 
         assertThat(gate.approve(order()).approved()).isTrue();
         server.verify();
+    }
+
+    @Test
+    void failingExposureIsSentAsUnknown() {
+        when(exposure.around(any())).thenThrow(new IllegalStateException("database is down"));
+        server.expect(requestTo(APPROVALS))
+                .andExpect(content().json("""
+                        {"openBuySize":0,"openSellSize":0,"contractUsd":null,"otherExposureUsd":null}"""))
+                .andRespond(withSuccess(answer("APPROVED", null), MediaType.APPLICATION_JSON));
+
+        assertThat(gate.approve(order()).approved()).isTrue();
+        server.verify();
+    }
+
+    /** Read the other way round, a fill in between would be missing from both. */
+    @Test
+    void openOrdersAreReadBeforeThePosition() {
+        server.expect(requestTo(APPROVALS)).andRespond(withSuccess(answer("APPROVED", null), MediaType.APPLICATION_JSON));
+
+        gate.approve(order());
+
+        InOrder order = inOrder(exposure, positions);
+        order.verify(exposure).around(any());
+        order.verify(positions).find(Venue.PAPER, INSTRUMENT_ID);
     }
 
     @Test
@@ -171,7 +203,7 @@ class RiskServiceGateTest {
 
     private RiskServiceGate timedGate(HttpServer riskService) {
         return new RiskServiceGate(RiskClientConfig.timedClient(),
-                "http://127.0.0.1:" + riskService.getAddress().getPort(), TOKEN, positions, dailyPnl);
+                "http://127.0.0.1:" + riskService.getAddress().getPort(), TOKEN, positions, dailyPnl, exposure);
     }
 
     private static HttpServer riskServiceAnsweringAfter(Duration delay) throws IOException {

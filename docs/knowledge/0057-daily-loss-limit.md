@@ -42,7 +42,7 @@ On a separate stack with a real paper position and a shifted day start:
 ## Limits
 - **Not a hard ceiling.** Between two checks a fast market can lose more than 10 USD.
 - Core off with an open position: nobody can close it or see the loss. The warning after 5 minutes is all there is.
-- One limit for all symbols and strategies of the venue. A position limit over all symbols together is the next part.
+- One limit for all symbols and strategies of the venue. A position limit over all symbols together came with 0059.
 - The limit is changed by a migration, not in the terminal.
 
 ## Lessons

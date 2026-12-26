@@ -1,6 +1,7 @@
 package com.vajra.coreservice.risk;
 
 import com.vajra.coreservice.position.DailyPnlService;
+import com.vajra.coreservice.position.ExposureService;
 import com.vajra.coreservice.position.PositionRepository;
 import java.net.http.HttpClient;
 import java.time.Duration;
@@ -20,8 +21,9 @@ class RiskClientConfig {
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(2);
 
     @Bean
-    RiskServiceGate riskServiceGate(RiskProperties risk, PositionRepository positions, DailyPnlService dailyPnl) {
-        return new RiskServiceGate(timedClient(), risk.baseUrl(), risk.apiToken(), positions, dailyPnl);
+    RiskServiceGate riskServiceGate(RiskProperties risk, PositionRepository positions, DailyPnlService dailyPnl,
+            ExposureService exposure) {
+        return new RiskServiceGate(timedClient(), risk.baseUrl(), risk.apiToken(), positions, dailyPnl, exposure);
     }
 
     static RestClient.Builder timedClient() {

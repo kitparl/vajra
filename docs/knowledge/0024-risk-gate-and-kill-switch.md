@@ -24,6 +24,8 @@ Every order from `brahma` (core-service) is approved by `maryada` (risk-service)
 
 Since 0057, `DAILY_PNL_UNKNOWN` and `DAILY_LOSS_LIMIT` are checked between 4 and 5, for orders that do not only close.
 
+Since 0059, rule 6 counts unfilled orders, and `EXPOSURE_UNKNOWN` and `TOTAL_EXPOSURE_LIMIT` are checked between 6 and 7, for orders that raise the worst case.
+
 Any unexpected exception inside the rules is stored and answered as REJECTED with reason `INTERNAL_ERROR` (fail closed).
 
 Limits live in `risk.risk_limit`, seeded by migration: max order size 1, max position 5, 10 orders per 60 s, venues PAPER and DELTA_TESTNET. Learned models can never change them (rule 3).

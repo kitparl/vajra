@@ -46,6 +46,6 @@ On a separate stack with a real paper position and a shifted day start:
 - The limit is changed by a migration, not in the terminal.
 
 ## Lessons
-- Restarting risk-service while signals arrive refuses the order of that moment (`RISK_CHECK_FAILED`). On 2026-12-26 this update refused SMA's exit at 08:37 UTC. A refused SELL is not sent again (0048, Limits), so the paper long stayed open. Check for an open strategy position before restarting core or risk, and look at it again afterwards.
+- Restarting risk-service while signals arrive refuses the order of that moment (`RISK_CHECK_FAILED`). On 2026-12-26 this update refused SMA's exit at 08:37 UTC. A refused SELL was not sent again (0048, Limits; fixed in 0058), so the paper long stayed open. Check for an open strategy position before restarting core or risk, and look at it again afterwards.
 - A running container can outlive its image. Tag rollback images right after a release, not before the next update.
 - `target/` keeps classes of renamed packages, so an incremental `test-compile` can pass when it should fail. Prove a new test by switching the rule off and watching it fail.

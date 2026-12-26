@@ -20,6 +20,9 @@ from signal_service.signal_log import SignalLog, SignalRow
 
 CANDLE_LENGTH = timedelta(minutes=1)
 EXTRA_CANDLES = 5 + 3  # decision span slack plus the dropped snapshot and sync lag
+REFUSED_EXIT_RETRY = timedelta(minutes=5)
+# An order that ended without selling anything; FILLED and every state that can still fill are left out.
+REFUSED_STATES = frozenset({"RISK_REJECTED", "REJECTED", "CANCELLED", "EXPIRED"})
 CANDLE_INDEX = "signal_log_candle_uidx"
 MAX_SHADOW_HISTORY = timedelta(days=7)  # how far back shadow catches up after downtime
 SHADOW_ALERT_INTERVAL = timedelta(minutes=10)
@@ -102,8 +105,8 @@ class SmaCrossRunner:
         symbol = self._settings.sma_symbol
         last = closed[-1]
         side = self._strategy.decide(closed, position)
-        if side is None and self._missed_exit(closed, position):
-            log.warning("cross down was missed, closing the long late: candle=%s", last.open_time)
+        if side is None and await self._missed_exit(closed, position, now):
+            log.warning("cross down was missed or its SELL refused, closing the long late: candle=%s", last.open_time)
             side = "SELL"
         if side is None or self._log.has_signal_for_candle(self._strategy.name, symbol, last.open_time):
             return
@@ -137,16 +140,32 @@ class SmaCrossRunner:
             return
         await publish_if_fresh(self._log, self._publisher, row, self._clock)
 
-    def _missed_exit(self, closed: Sequence[Candle], position: int) -> bool:
+    async def _missed_exit(self, closed: Sequence[Candle], position: int, now: datetime) -> bool:
         """A long this strategy opened is still open although the trend is already down.
 
         `decide` sells only on the candle of the cross, which is never seen after sleep, a restart or a skipped
-        candle. The last signal must be the BUY: then a SELL that is still filling is not repeated, and a long
-        opened by hand is not touched. A missed BUY is never sent late.
+        candle. The last signal must be the BUY, or a SELL that core or risk refused: then a SELL that is still
+        filling is not repeated, and a long opened by hand is not touched. A missed BUY is never sent late.
         """
         if position <= 0 or not self._strategy.trend_down(closed):
             return False
-        return self._log.last_live_side(self._strategy.name, self._settings.sma_symbol) == "BUY"
+        last = self._log.last_live(self._strategy.name, self._settings.sma_symbol)
+        if last is None:
+            return False
+        return last.side == "BUY" or await self._refused(last, now)
+
+    async def _refused(self, sell: SignalRow, now: datetime) -> bool:
+        """The SELL's order ended without selling anything. Asked, and so tried again, only after REFUSED_EXIT_RETRY:
+        while risk-service is down or halted every try is refused too. Not known counts as not refused."""
+        if now - sell.generated_at < REFUSED_EXIT_RETRY:
+            return False
+        try:
+            orders = await asyncio.to_thread(self._core.signal_orders, [sell.signal_id])
+        except Exception:
+            log.exception("could not read the order of SELL %s, not sending it again yet", sell.signal_id)
+            return False
+        order = orders.get(sell.signal_id)
+        return order is not None and order.state in REFUSED_STATES and order.filled_size == 0
 
     async def _paper_entry(self, row: SignalRow, candle: datetime, now: datetime, state: PaperState) -> bool:
         if self._log.paper.exists(row.strategy, row.symbol, candle):

@@ -31,4 +31,4 @@ The hole also applied to a restart, a cross down before the BUY had filled, and 
 ## Limits
 - The exit happens at the price after the downtime, not at the cross. While the service is down there is still no exit.
 - Shadow assumes the exit at the cross, so paper and shadow P&L still differ for a trade that spans downtime.
-- A SELL that core or risk **rejects** (for example with the kill switch on) is not repeated. It waits for the next cross down, as before.
+- A SELL that core or risk **rejects** (for example with the kill switch on) is not repeated. It waits for the next cross down, as before. Superseded by: 0058.

@@ -26,6 +26,7 @@ Jab fast average slow ke **upar** chala jaye, to lagta hai bikri badh rahi hai, 
 
 - Pehle SELL sirf cross wali candle par hota tha. Laptop us waqt so raha ho, to position agle cross-down tak khuli rehti thi. Ek baar 48 minute ka trade lagbhag 37 ghante khula raha.
 - Ab service wapas aate hi dekhti hai: position meri hai aur trend neeche hai? To turant SELL.
+- **Mana kiya hua SELL dobara jaata hai.** Socho dukaan par saamaan lautane gaye aur counter band tha. Parchi kat gayi, par saamaan abhi bhi aapke paas hai, to thodi der baad phir jaoge. Waise hi SELL ka order mana ho jaaye aur long khula rahe, to 5 minute baad naya SELL jaata hai. Order ka pata na chale ya wo abhi bhar raha ho, to dobara nahi bhejte, warna do baar bik jaayega. (`../0058-refused-exit-is-sent-again.md`)
 - **Chhoota hua BUY kabhi late nahi hota.** Late exit risk ghatata hai, late entry risk badhati hai.
 - Haath se (terminal se) kholi hui position ko ye niyam nahi chhedta.
 

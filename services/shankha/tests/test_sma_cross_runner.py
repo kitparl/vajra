@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -20,7 +20,7 @@ from signal_service.signal_log import SignalLog, SignalRow
 from signal_service.sma_cross_runner import SmaCrossRunner
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError
-from vajra_common.core_client import CoreUnavailable
+from vajra_common.core_client import CoreUnavailable, SignalOrder
 from vajra_common.db import create_engine_from
 from vajra_common.migrations import run_migrations
 from vajra_common.settings import DatabaseSettings
@@ -61,6 +61,15 @@ class FakeCore:
         self.wide_down = wide_down  # fail any candle call whose window is longer than this
         self.venues: list[str] = []
         self.ranges: list[tuple[datetime, datetime]] = []
+        self.orders: dict[uuid.UUID, SignalOrder] = {}
+        self.orders_error: Exception | None = None
+        self.asked: list[uuid.UUID] = []
+
+    def signal_orders(self, signal_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, SignalOrder]:
+        self.asked.extend(signal_ids)
+        if self.orders_error is not None:
+            raise self.orders_error
+        return {i: self.orders[i] for i in signal_ids if i in self.orders}
 
     def candles(self, symbol: str, start: datetime, end: datetime) -> list[Candle]:
         self.ranges.append((start, end))
@@ -570,6 +579,92 @@ def test_long_not_opened_by_the_strategy_is_left_alone(engine: Engine, last_side
     asyncio.run(_runner(engine, FakeCore(_live(4, AFTER_CROSS_DOWN), position=1)).tick())
 
     assert _sides(engine) == ([last_side] if last_side else [])
+
+
+def _order(state: str, filled: int = 0) -> SignalOrder:
+    return SignalOrder(state, None, filled, Decimal(3) if filled else None, Decimal(0))
+
+
+def _long_with_sell(engine: Engine, order: SignalOrder | None, minutes_ago: int = 6) -> FakeCore:
+    """The strategy's long is still open although its SELL was sent; core knows `order` for that SELL."""
+    _signal(engine, "BUY", 600)
+    sell = _signal(engine, "SELL", minutes_ago)
+    core = FakeCore(_live(4, AFTER_CROSS_DOWN), position=1)
+    if order is not None:
+        core.orders[sell.signal_id] = order
+    return core
+
+
+@pytest.mark.parametrize("state", ["RISK_REJECTED", "REJECTED", "CANCELLED", "EXPIRED"])
+def test_refused_sell_is_sent_again(engine: Engine, state: str) -> None:
+    publisher = FakePublisher()
+
+    asyncio.run(_runner(engine, _long_with_sell(engine, _order(state)), publisher).tick())
+
+    assert _sides(engine) == ["BUY", "SELL", "SELL"]
+    assert len(publisher.published) == 1
+
+
+@pytest.mark.parametrize(
+    "order",
+    [None, _order("NEW"), _order("SENT"), _order("UNKNOWN"), _order("FILLED", 1), _order("CANCELLED", 1)],
+    ids=["no order yet", "new", "sent", "unknown", "filled", "partly filled"],
+)
+def test_sell_that_may_have_sold_is_not_sent_again(engine: Engine, order: SignalOrder | None) -> None:
+    asyncio.run(_runner(engine, _long_with_sell(engine, order)).tick())
+
+    assert _sides(engine) == ["BUY", "SELL"]
+
+
+def test_refused_sell_is_tried_at_most_every_five_minutes(engine: Engine) -> None:
+    core = _long_with_sell(engine, _order("RISK_REJECTED"), minutes_ago=0)
+    times = [NOW]
+    runner = _runner(engine, core, clock=lambda: times[0])
+
+    for minute in range(1, 12):  # 12:06:30 to 12:16:30, every SELL refused
+        times[0] = NOW + timedelta(minutes=minute)
+        core.candle_rows = _live(4 + minute, [50, 50, 50, 60, 30, 30, *range(29, 29 - minute, -1)])
+        asyncio.run(runner.tick())
+        core.orders.update({row[0]: _order("RISK_REJECTED") for row in _signal_ids(engine)})
+
+    assert _sides(engine) == ["BUY", "SELL", "SELL", "SELL"]
+
+
+def _signal_ids(engine: Engine) -> list[Any]:
+    with engine.connect() as conn:
+        return list(conn.execute(text("select signal_id from signal.signal_log")))
+
+
+def test_refused_sell_is_dropped_when_the_trend_is_up_again(engine: Engine) -> None:
+    core = _long_with_sell(engine, _order("RISK_REJECTED"))
+    core.candle_rows = _live(4, [5, 5, 6, 3, 7, 8])
+
+    asyncio.run(_runner(engine, core).tick())
+
+    assert _sides(engine) == ["BUY", "SELL"]
+
+
+def test_refused_sell_is_dropped_when_the_long_is_closed(engine: Engine) -> None:
+    core = _long_with_sell(engine, _order("RISK_REJECTED"))
+    core.position = 0
+
+    asyncio.run(_runner(engine, core).tick())
+
+    assert _sides(engine) == ["BUY", "SELL"]
+    assert core.asked == []
+
+
+@pytest.mark.parametrize("error", [CoreUnavailable("down"), RuntimeError("unexpected answer")])
+def test_unknown_order_state_sends_nothing_and_the_tick_goes_on(
+    engine: Engine, fake_model: Any, error: Exception
+) -> None:
+    core = _long_with_sell(engine, _order("RISK_REJECTED"))
+    core.orders_error = error
+
+    asyncio.run(_runner(engine, core, book=_book(engine, fake_model(0.7))).tick())
+
+    assert _sides(engine) == ["BUY", "SELL"]
+    assert len(core.ranges) == 2  # the shadow step still made its own candle call
 
 
 def test_long_is_kept_when_the_trend_is_up_again(engine: Engine) -> None:

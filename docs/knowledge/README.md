@@ -68,6 +68,7 @@ High-level design, service responsibilities, important flows, strategies, concep
 | 0055 | Second exchange: Deribit testnet for data and paper orders | decision |
 | 0056 | Paper versus backtest report: is SMA fit for real money? | decision |
 | 0057 | Daily loss limit: risk-service halts trading at 10 USD | decision |
+| 0058 | A SELL that core or risk refused is sent again | learning |
 
 ## Hinglish topic notes (beginner friendly)
 Numbered files above are the formal design record. The **topic folders** below explain the same ideas in simple Hinglish so that everyone can understand easily. Read them in this order if you are new.

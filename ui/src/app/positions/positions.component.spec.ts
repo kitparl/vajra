@@ -15,6 +15,7 @@ const pos = (over: Partial<Position> = {}): Position => ({
   feesPaid: '0.5',
   markPrice: '101.00',
   unrealizedPnl: '2.7',
+  stopPrice: '90.09',
   ...over,
 });
 const update = (over: Partial<PositionUpdate> = {}): PositionUpdate => ({
@@ -49,7 +50,7 @@ describe('PositionsComponent', () => {
     const { fixture, el } = setup();
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(cells(el)).toEqual(['DELTA', 'BTCUSD', '3', '100.10', '101.00', '0.00012345', '2.7', '0.5']);
+    expect(cells(el)).toEqual(['DELTA', 'BTCUSD', '3', '100.10', '101.00', '90.09', '0.00012345', '2.7', '0.5']);
   });
 
   it('livePositionMergesByVenueAndSymbolKeepingMark', async () => {
@@ -59,6 +60,32 @@ describe('PositionsComponent', () => {
     fixture.detectChanges();
     expect(el.querySelectorAll('tbody tr').length).toBe(2);
     expect(cells(el).slice(2, 5)).toEqual(['5', '100.20', '101.00']);
+  });
+
+  it('stopIsADashWhenFlat', async () => {
+    const { fixture, el } = setup(async () => [pos({ size: 0, stopPrice: null })]);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(cells(el)[5]).toBe('—');
+  });
+
+  it('liveUpdateKeepsTheStopOnlyForTheSameEntryAndSide', async () => {
+    const { fixture, el, live } = setup();
+    await fixture.whenStable();
+    live.emit({ type: 'position', data: update({ avgEntryPrice: '100.10' }) });
+    fixture.detectChanges();
+    expect(cells(el)[5]).toBe('90.09');
+    live.emit({ type: 'position', data: update({ avgEntryPrice: '100.10', size: -5, updatedAt: '2026-11-28T10:00:06Z' }) });
+    fixture.detectChanges();
+    expect(cells(el)[5]).toBe('—');
+  });
+
+  it('liveUpdateWithAnotherEntryHidesTheOldStopUntilTheRefetch', async () => {
+    const { fixture, el, live } = setup();
+    await fixture.whenStable();
+    live.emit({ type: 'position', data: update({ avgEntryPrice: '100.20' }) });
+    fixture.detectChanges();
+    expect(cells(el)[5]).toBe('—');
   });
 
   it('newSymbolFromLiveIsAdded', async () => {
@@ -172,6 +199,7 @@ describe('PositionsComponent', () => {
     fixture.detectChanges();
     expect(cells(el).slice(2, 4)).toEqual(['0', '—']);
     expect(cells(el)[5]).toBe('—');
-    expect(cells(el)[7]).toBe('—');
+    expect(cells(el)[6]).toBe('—');
+    expect(cells(el)[8]).toBe('—');
   });
 });

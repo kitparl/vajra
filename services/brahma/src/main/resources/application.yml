@@ -64,6 +64,9 @@ vajra:
   trading:
     # PAPER (default) or DELTA_TESTNET. There is no testnet trading venue yet: non-paper orders are rejected.
     mode: ${TRADING_MODE:PAPER}
+  stop-loss:
+    # Every open position is closed when the price is this far beyond its average entry (0.10 = 10%), see 0060.
+    distance: 0.10
   delta:
     # Testnet credentials, env only. Required only when TRADING_MODE=DELTA_TESTNET. Never commit or log them.
     api-key: ${DELTA_TESTNET_API_KEY:}

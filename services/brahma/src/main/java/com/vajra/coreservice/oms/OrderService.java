@@ -304,7 +304,9 @@ public class OrderService {
             return inTx(() -> {
                 Order rejected = lifecycle.riskDecided(
                         order, OrderState.RISK_REJECTED, decision.reason(), decision.decisionId());
-                if (RiskDecision.RISK_CHECK_FAILED.equals(decision.reason())) {
+                // A refused stop is tried again and has its own alert, see StopLossMonitor.
+                if (RiskDecision.RISK_CHECK_FAILED.equals(decision.reason())
+                        && order.source() != OrderSource.STOP_LOSS) {
                     alerts.raise(AlertCode.RISK_CHECK_FAILED, "No usable risk-service answer: order " + rejected.id()
                             + " " + rejected.symbol() + " " + rejected.side() + " was never traded");
                 }
@@ -399,13 +401,14 @@ public class OrderService {
         }
     }
 
+    /** The only orders that are exempt from the halt. */
     private static boolean isKillSwitchFlatten(Order order) {
-        return isKillSwitchFlatten(order.source(), order.reduceOnly());
+        return order.source() == OrderSource.KILL_SWITCH && order.reduceOnly();
     }
 
-    /** Kill flattens are exempt from the halt and from an instrument's {@code tradingEnabled}. */
-    static boolean isKillSwitchFlatten(OrderSource source, boolean reduceOnly) {
-        return source == OrderSource.KILL_SWITCH && reduceOnly;
+    /** Orders that name their venue and are allowed when an instrument's {@code tradingEnabled} is false. */
+    static boolean isProtectiveClose(OrderSource source, boolean reduceOnly) {
+        return reduceOnly && (source == OrderSource.KILL_SWITCH || source == OrderSource.STOP_LOSS);
     }
 
     /** True when filling the order would grow the position or flip its side. */

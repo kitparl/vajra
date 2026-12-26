@@ -8,7 +8,8 @@ import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 
 /**
- * Order approval request from core-service. {@code side}: BUY/SELL; {@code source}: MANUAL/SIGNAL/KILL_SWITCH;
+ * Order approval request from core-service. {@code side}: BUY/SELL;
+ * {@code source}: MANUAL/SIGNAL/KILL_SWITCH/STOP_LOSS;
  * {@code dayPnl}: what the venue earned or lost since the UTC day began, null when core cannot know it;
  * {@code openBuySize} and {@code openSellSize}: contracts that other unfilled orders of this symbol can still fill;
  * {@code contractUsd}: value of one contract of this symbol; {@code otherExposureUsd}: worst case of all other symbols

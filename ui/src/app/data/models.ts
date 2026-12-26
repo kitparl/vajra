@@ -108,6 +108,8 @@ export interface Position {
   feesPaid: string | null;
   markPrice: string | null;
   unrealizedPnl: string | null;
+  /** Where core closes the position by itself; null when flat. */
+  stopPrice: string | null;
 }
 
 export interface PnlSummary {

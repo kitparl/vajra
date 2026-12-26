@@ -25,6 +25,7 @@ status: current
 3. Same `Momentum` class as the lab. Target long and no position: BUY 1 contract. Target flat and the long is ours: SELL.
 4. Every decision goes to `signal.momentum_decision`, one per day, in one transaction with its signal. A restart never decides twice.
 5. After downtime only the newest closed day is decided.
+6. Since 0060: when something else closed momentum's long (stop loss, kill switch, a person), it buys again only after the rule has said "out" once.
 
 ## Lessons
 - **The outbox measures age from the candle time and expires after 4 minutes.** A daily signal would always expire. Its `candle_time` stays empty, so age counts from when the signal was made.

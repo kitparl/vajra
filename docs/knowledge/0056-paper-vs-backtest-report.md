@@ -56,4 +56,5 @@ A separate script over the same period gave the same trades, nets and matches.
 - The backtest uses the SMA lengths that signal-service runs with today. After a change, wait until the period has only new days.
 - If the paper entry filter (0040) is turned on, blocked entries show as "no signal, reason unknown".
 - Paper fills come from testnet quotes. A good fill cost here says nothing about real order book depth.
+- A trade closed by the stop loss (0060) or the kill switch has no SELL signal, so its loss is not in the paper numbers. Look at `core.orders` with those sources before you trust a good result. SMA never touched a 10% stop in 30,449 past trades.
 - Momentum has its own trial (0053). A terminal panel is an idea for later.

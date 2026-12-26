@@ -7,7 +7,7 @@ import java.util.Set;
 public final class RiskRules {
 
     private static final Set<String> ALLOWED_VENUES = Set.of("PAPER", "DELTA_TESTNET");
-    private static final Set<String> SOURCES = Set.of("MANUAL", "SIGNAL", "KILL_SWITCH");
+    private static final Set<String> SOURCES = Set.of("MANUAL", "SIGNAL", "KILL_SWITCH", "STOP_LOSS");
 
     private RiskRules() {}
 
@@ -25,6 +25,9 @@ public final class RiskRules {
         }
         if (halted) {
             return Verdict.reject("HALTED");
+        }
+        if (r.source().equals("STOP_LOSS") && r.reduceOnly() && onlyCloses(r)) {
+            return Verdict.approve();
         }
         if (!onlyCloses(r)) {
             if (r.dayPnl() == null) {

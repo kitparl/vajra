@@ -18,6 +18,7 @@ VENUE = "PAPER"  # the trial never runs anywhere else
 TICK_SECONDS = 60
 CLOSE_WINDOW = timedelta(minutes=5)  # a day's close is its last candle from 23:55 on
 ERROR_ALERT_INTERVAL = timedelta(hours=6)
+CLOSED_ELSEWHERE = "closed by someone else, waiting for the rule to say out"
 _ONE_DAY = timedelta(days=1)
 log = logging.getLogger(__name__)
 
@@ -84,6 +85,7 @@ class MomentumRunner:
                 return
             position = await asyncio.to_thread(self._core.position_size, VENUE, self._symbol)
             owned = self._owned(previous, position)
+            waits = position == 0 and await asyncio.to_thread(self._closed_elsewhere)
             try:
                 bars = await asyncio.to_thread(daily_closes, self._core, self._symbol, day, self._strategy.history)
             except MissingClose as error:
@@ -92,7 +94,7 @@ class MomentumRunner:
         except CoreUnavailable as error:
             log.warning("core-service unavailable, momentum waits: %s", error)
             return
-        signal = self._decide(bars, day, now, position, owned)
+        signal = self._decide(bars, day, now, position, owned, waits)
         if signal is not None:
             await publish_if_fresh(self._log, self._publisher, signal, self._clock)
 
@@ -112,13 +114,30 @@ class MomentumRunner:
             return self._log.last_live_side(self._strategy.name, self._symbol) == "BUY"
         return previous.owned
 
-    def _decide(self, bars: list[Candle], day: date, now: datetime, position: int, owned: bool) -> SignalRow | None:
+    def _closed_elsewhere(self) -> bool:
+        """With no position open: momentum held a long since its rule last said "out", so it did not close it itself.
+
+        The stop loss, the kill switch or a person did, and buying it back the same night would undo that.
+        """
+        decisions = self._store.since_out(self._symbol)
+        if any(decision.owned for decision in decisions):
+            return True
+        buys = [decision.signal_id for decision in decisions if decision.signal_id is not None]
+        return any(order.filled_size > 0 for order in self._core.signal_orders(buys).values())
+
+    def _decide(
+        self, bars: list[Candle], day: date, now: datetime, position: int, owned: bool, waits: bool
+    ) -> SignalRow | None:
         target = self._strategy.target(bars, int(owned))
-        side = None
-        if target == 1 and position == 0:
+        side, reason = None, None
+        if target == 1 and waits:
+            reason = CLOSED_ELSEWHERE
+        elif target == 1 and position == 0:
             side = "BUY"
         elif target == 0 and owned:
             side = "SELL"
+        if position != 0 and not owned:
+            reason = "position is not momentum's"
         signal = None
         if side is not None:
             signal = SignalRow(
@@ -143,7 +162,7 @@ class MomentumRunner:
             owned=owned,
             action=side or "NONE",
             signal_id=signal.signal_id if signal else None,
-            reason="position is not momentum's" if position != 0 and not owned else None,
+            reason=reason,
         )
         if not self._store.record(decision, signal):
             return None

@@ -215,10 +215,34 @@ class SignalListenerIT {
     void poisonMessageIsSkippedAndNextSignalProcessed() {
         send("garbage".getBytes(StandardCharsets.UTF_8));
         send(SignalMapperTest.envelope(
-                SignalMapperTest.signal(UUID.randomUUID().toString(), "BTCUSD", "SELL", "MARKET", 1)));
+                SignalMapperTest.signal(UUID.randomUUID().toString(), "BTCUSD", "BUY", "MARKET", 1)));
 
         awaitCommitted();
         assertThat(onlyOrder().state()).isEqualTo(OrderState.FILLED);
+    }
+
+    @Test
+    void aSellSignalNeverOpensAShort() {
+        send(SignalMapperTest.envelope(
+                SignalMapperTest.signal(UUID.randomUUID().toString(), "BTCUSD", "SELL", "MARKET", 1)));
+
+        awaitCommitted();
+        Order order = onlyOrder();
+        assertThat(order.state()).isEqualTo(OrderState.REJECTED);
+        assertThat(order.reason()).isEqualTo("REDUCE_ONLY_WOULD_INCREASE");
+        assertThat(jdbc.sql("select count(*) from position where size <> 0").query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void aSellSignalClosesTheLong() {
+        send(SignalMapperTest.envelope(
+                SignalMapperTest.signal(UUID.randomUUID().toString(), "BTCUSD", "BUY", "MARKET", 1)));
+        send(SignalMapperTest.envelope(
+                SignalMapperTest.signal(UUID.randomUUID().toString(), "BTCUSD", "SELL", "MARKET", 1)));
+
+        awaitCommitted();
+        assertThat(orders.list(java.util.Optional.empty())).hasSize(2).allMatch(o -> o.state() == OrderState.FILLED);
+        assertThat(jdbc.sql("select size from position").query(Long.class).single()).isZero();
     }
 
     @Test

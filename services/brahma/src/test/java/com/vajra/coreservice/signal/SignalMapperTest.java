@@ -46,6 +46,16 @@ class SignalMapperTest {
     }
 
     @Test
+    void aSellSignalOnlyCloses() {
+        SignalGenerated sell = signalAt(CLOCK.instant()).toBuilder().setSide("SELL").build();
+
+        OrderIntent intent = mapper.toSignal(envelope(sell)).intent();
+
+        assertThat(intent.side()).isEqualTo(Side.SELL);
+        assertThat(intent.reduceOnly()).isTrue();
+    }
+
+    @Test
     void rejectsGarbageBytes() {
         assertThatThrownBy(() -> mapper.toSignal("garbage".getBytes(StandardCharsets.UTF_8)))
                 .isInstanceOf(InvalidSignalException.class);

@@ -18,11 +18,14 @@ public class PositionService {
     private final PositionRepository positions;
     private final InstrumentRepository instruments;
     private final QuoteCache quotes;
+    private final StopLoss stopLoss;
 
-    public PositionService(PositionRepository positions, InstrumentRepository instruments, QuoteCache quotes) {
+    public PositionService(PositionRepository positions, InstrumentRepository instruments, QuoteCache quotes,
+            StopLoss stopLoss) {
         this.positions = positions;
         this.instruments = instruments;
         this.quotes = quotes;
+        this.stopLoss = stopLoss;
     }
 
     public List<PositionView> views() {
@@ -56,7 +59,7 @@ public class PositionService {
                 ? BigDecimal.ZERO
                 : mark.flatMap(m -> contractValue(p).map(cv -> PositionMath.unrealizedPnl(p, m, cv))).orElse(null);
         return new PositionView(p.venue(), p.symbol(), p.size(), p.avgEntryPrice(), p.realizedPnl(), p.feesPaid(),
-                mark.orElse(null), unrealized);
+                mark.orElse(null), unrealized, stopLoss.priceOf(p).orElse(null));
     }
 
     private Optional<BigDecimal> markPrice(Position p) {

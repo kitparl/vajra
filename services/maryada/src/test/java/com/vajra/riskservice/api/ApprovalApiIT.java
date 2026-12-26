@@ -181,6 +181,34 @@ class ApprovalApiIT {
         assertThat(eleventh.body()).contains("\"decision\":\"REJECTED\"").contains("ORDER_RATE_LIMIT");
     }
 
+    private static String stopLoss(String clientOrderId) {
+        return """
+                {"clientOrderId":"%s","venue":"PAPER","symbol":"BTCUSD","side":"SELL","size":3,
+                 "orderType":"MARKET","reduceOnly":true,"source":"STOP_LOSS","currentPosition":3}"""
+                .formatted(clientOrderId);
+    }
+
+    @Test
+    void stopLossOrdersAreStoredAndDoNotUseUpTheOrderRate() throws Exception {
+        for (int i = 0; i < 10; i++) {
+            assertThat(approve(stopLoss("s-" + i)).body()).contains("\"decision\":\"APPROVED\"");
+        }
+
+        assertThat(approve(body("s-10", 1)).body()).contains("\"decision\":\"APPROVED\"");
+        assertThat(jdbc.sql("select count(*) from risk_decision where approved and source = 'STOP_LOSS'")
+                .query(Long.class).single()).isEqualTo(10);
+    }
+
+    @Test
+    void anApprovedOrderWithoutASourceCountsForTheOrderRate() throws Exception {
+        for (int i = 0; i < 10; i++) {
+            approve(body("n-" + i, 1));
+        }
+        jdbc.sql("update risk_decision set source = null").update();
+
+        assertThat(approve(body("n-10", 1)).body()).contains("ORDER_RATE_LIMIT");
+    }
+
     @Test
     void concurrentApprovalsRespectOrderRateLimit() throws Exception {
         for (int i = 0; i < 9; i++) {

@@ -48,6 +48,15 @@ class MomentumStore:
     def last(self, symbol: str) -> Decision | None:
         return next(iter(self.decisions(symbol, 1)), None)
 
+    def since_out(self, symbol: str) -> list[Decision]:
+        """Every "long" decision after the last day the rule said "out"."""
+        sql = text(
+            f"select {_COLUMNS} from signal.momentum_decision where symbol = :symbol and target = 1 and day > coalesce("
+            "(select max(day) from signal.momentum_decision where symbol = :symbol and target = 0), '-infinity')"
+        )
+        with self._engine.connect() as conn:
+            return [Decision(*row) for row in conn.execute(sql, {"symbol": symbol})]
+
     def decisions(self, symbol: str, limit: int) -> list[Decision]:
         """Newest day first."""
         sql = text(

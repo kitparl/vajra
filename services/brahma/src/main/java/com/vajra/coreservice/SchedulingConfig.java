@@ -18,8 +18,8 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 @ConditionalOnProperty(name = "vajra.scheduling.enabled", havingValue = "true", matchIfMissing = true)
 class SchedulingConfig {
 
-    /** Open-order checker, reconciler, outbox publisher, daily P&L. */
-    private static final int COMMON_JOBS = 4;
+    /** Open-order checker, reconciler, outbox publisher, daily P&L, stop loss. */
+    private static final int COMMON_JOBS = 5;
 
     @Bean
     ThreadPoolTaskScheduler taskScheduler(ExchangeConnectors connectors) {

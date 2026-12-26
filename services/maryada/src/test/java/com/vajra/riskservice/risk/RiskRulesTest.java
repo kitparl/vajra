@@ -213,4 +213,30 @@ class RiskRulesTest {
         assertThat(eval(req("PAPER", "BUY", 0, "MANUAL", false, 0), false, 0).reason()).isEqualTo("INVALID_REQUEST");
         assertThat(eval(req("PAPER", "BUY", -5, "MANUAL", false, 5), false, 0).reason()).isEqualTo("INVALID_REQUEST");
     }
+
+    /** Everything a closing order may lack or exceed: day P&L, the two amounts, size and order rate. */
+    private static ApprovalRequest stopLoss(String side, long size, boolean reduceOnly, long position, String dayPnl) {
+        return new ApprovalRequest("c1", "PAPER", "BTCUSD", side, size, "MARKET", null, reduceOnly, "STOP_LOSS",
+                position, dayPnl == null ? null : new BigDecimal(dayPnl), 0L, 0L, null, null);
+    }
+
+    @Test
+    void stopLossClosesWhateverTheLimitsSay() {
+        for (String pnl : new String[] {"-50", null}) {
+            assertThat(eval(stopLoss("SELL", 5, true, 5, pnl), false, 10).approved()).isTrue();
+            assertThat(eval(stopLoss("BUY", 5, true, -5, pnl), false, 10).approved()).isTrue();
+        }
+    }
+
+    @Test
+    void stopLossIsRefusedWhileHalted() {
+        assertThat(eval(stopLoss("SELL", 1, true, 1, "0"), true, 0).reason()).isEqualTo("HALTED");
+    }
+
+    @Test
+    void stopLossThatOpensGetsTheNormalRules() {
+        assertThat(eval(stopLoss("SELL", 2, true, 1, "0"), false, 0).reason()).isEqualTo("ORDER_SIZE_LIMIT");
+        assertThat(eval(stopLoss("BUY", 1, true, 1, "-50"), false, 0).reason()).isEqualTo("DAILY_LOSS_LIMIT");
+        assertThat(eval(stopLoss("SELL", 5, false, 5, "0"), false, 0).reason()).isEqualTo("ORDER_SIZE_LIMIT");
+    }
 }

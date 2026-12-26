@@ -35,6 +35,7 @@ const keyOf = (p: { venue: string; symbol: string }): string => `${p.venue}|${p.
             <th scope="col" class="num">Size</th>
             <th scope="col" class="num">Avg entry</th>
             <th scope="col" class="num">Mark</th>
+            <th scope="col" class="num">Stop</th>
             <th scope="col" class="num">Realized</th>
             <th scope="col" class="num">Unrealized</th>
             <th scope="col" class="num">Fees</th>
@@ -48,6 +49,7 @@ const keyOf = (p: { venue: string; symbol: string }): string => `${p.venue}|${p.
               <td class="num">{{ p.size }}</td>
               <td class="num">{{ p.avgEntryPrice ?? '—' }}</td>
               <td class="num">{{ p.markPrice ?? '—' }}</td>
+              <td class="num">{{ p.stopPrice ?? '—' }}</td>
               <td class="num">{{ p.realizedPnl ?? '—' }}</td>
               <td class="num">{{ p.unrealizedPnl ?? '—' }}</td>
               <td class="num">{{ p.feesPaid ?? '—' }}</td>
@@ -111,22 +113,28 @@ export class PositionsComponent implements OnInit {
     }
   }
 
-  /** Keeps the newer update per venue+symbol (events can arrive out of order); mark and unrealized stay until the next refetch. */
+  /**
+   * Keeps the newer update per venue+symbol (events can arrive out of order); mark and unrealized stay until the next
+   * refetch. The stop stays only while entry and side are the same: only core calculates it.
+   */
   private merge(u: PositionUpdate): void {
     this.rows.update((rows) => {
       const held = rows.find((r) => keyOf(r) === keyOf(u));
       if (held && isOlder(u.updatedAt, held.updatedAt)) {
         return rows;
       }
+      const avgEntryPrice = blankToNull(u.avgEntryPrice);
+      const sameStop = held?.avgEntryPrice === avgEntryPrice && Math.sign(held?.size ?? 0) === Math.sign(u.size);
       const row: Row = {
         venue: u.venue,
         symbol: u.symbol,
         size: u.size,
-        avgEntryPrice: blankToNull(u.avgEntryPrice),
+        avgEntryPrice,
         realizedPnl: blankToNull(u.realizedPnl),
         feesPaid: blankToNull(u.feesPaid),
         markPrice: held?.markPrice ?? null,
         unrealizedPnl: held?.unrealizedPnl ?? null,
+        stopPrice: sameStop ? (held?.stopPrice ?? null) : null,
         updatedAt: u.updatedAt,
         liveSeq: ++this.liveSeq,
       };

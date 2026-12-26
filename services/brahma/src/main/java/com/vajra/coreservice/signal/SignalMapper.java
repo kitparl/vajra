@@ -16,7 +16,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Turns a {@code signal.generated} envelope into an order intent. The key is derived from the signal id.
- * {@code generated_at} must be present and not more than {@link #MAX_FUTURE_SKEW} ahead of the clock.
+ * {@code generated_at} must be present and not more than {@link #MAX_FUTURE_SKEW} ahead of the clock. The strategies
+ * are long only, so a SELL is reduce-only: it can never open a short when something else closed the long first.
  */
 @Component
 class SignalMapper {
@@ -43,8 +44,9 @@ class SignalMapper {
             throw new InvalidSignalException("unsupported order_type: " + signal.getOrderType());
         }
         Instant generatedAt = parseGeneratedAt(signal);
-        OrderIntent intent = new OrderIntent(KEY_PREFIX + signalId, signal.getSymbol(), parseSide(signal.getSide()),
-                OrderType.MARKET, signal.getSize(), null, TimeInForce.IOC, false, OrderSource.SIGNAL, signalId);
+        Side side = parseSide(signal.getSide());
+        OrderIntent intent = new OrderIntent(KEY_PREFIX + signalId, signal.getSymbol(), side, OrderType.MARKET,
+                signal.getSize(), null, TimeInForce.IOC, side == Side.SELL, OrderSource.SIGNAL, signalId);
         return new MappedSignal(intent, generatedAt, signal.getPaperOnly());
     }
 

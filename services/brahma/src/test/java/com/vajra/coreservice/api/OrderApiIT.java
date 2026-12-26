@@ -236,7 +236,7 @@ class OrderApiIT {
         assertThat(positions.statusCode()).isEqualTo(200);
         assertThat(positions.body()).contains("\"symbol\":\"BTCUSD\"").contains("\"venue\":\"PAPER\"")
                 .contains("\"size\":2").contains("\"avgEntryPrice\":\"50010\"").contains("\"markPrice\":\"50510\"")
-                .contains("\"unrealizedPnl\":\"1.000\"");
+                .contains("\"unrealizedPnl\":\"1.000\"").contains("\"stopPrice\":\"45009.0\"");
         BigDecimal fees = new BigDecimal("0.050010");
         assertThat(number(pnl.body(), "feesPaid")).isEqualByComparingTo(fees);
         assertThat(pnl.body()).contains("\"unrealizedPnl\":\"1.000\"");

@@ -406,6 +406,8 @@ class OrderServiceIT {
                 OrderSource.MANUAL, null, Venue.DELTA_TESTNET));
         assertBadRequest(new OrderIntent("venue-2", "BTCUSD", Side.SELL, OrderType.MARKET, 1, null, null, false,
                 OrderSource.KILL_SWITCH, null, Venue.PAPER));
+        assertBadRequest(new OrderIntent("venue-3", "BTCUSD", Side.SELL, OrderType.MARKET, 1, null, null, false,
+                OrderSource.STOP_LOSS, null, Venue.PAPER));
         assertThat(orderCount()).isZero();
     }
 

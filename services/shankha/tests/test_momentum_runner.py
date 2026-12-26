@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -12,7 +12,7 @@ from signal_service.momentum_store import Decision, MomentumStore
 from signal_service.signal_log import SignalLog, SignalRow
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError
-from vajra_common.core_client import CoreUnavailable
+from vajra_common.core_client import CoreUnavailable, SignalOrder
 from vajra_common.db import create_engine_from
 from vajra_common.migrations import run_migrations
 from vajra_common.settings import DatabaseSettings
@@ -42,6 +42,8 @@ class FakeCore:
         self.down = False
         self.no_close: set[date] = set()
         self.requested = timedelta(0)
+        self.filled: set[UUID] = set()
+        self.orders_down = False
 
     def candles(self, symbol: str, start: datetime, end: datetime) -> list[Candle]:
         assert symbol == "ETHUSD"
@@ -59,6 +61,14 @@ class FakeCore:
     def position_size(self, venue: str, symbol: str) -> int:
         assert (venue, symbol) == ("PAPER", "ETHUSD")
         return self.position
+
+    def signal_orders(self, signal_ids: Sequence[UUID]) -> dict[UUID, SignalOrder]:
+        """Core knows an order for every signal: filled, or refused by risk-service."""
+        if self.orders_down:
+            raise CoreUnavailable("down")
+        filled = SignalOrder("FILLED", None, 1, Decimal(100), Decimal(0))
+        refused = SignalOrder("RISK_REJECTED", "HALTED", 0, None, Decimal(0))
+        return {signal_id: filled if signal_id in self.filled else refused for signal_id in signal_ids}
 
 
 class FakePublisher:
@@ -92,7 +102,17 @@ def _tick(engine: Engine, core: FakeCore, now: datetime | None = None) -> list[S
 
 
 def _next_day(core: FakeCore, close: int, position: int) -> FakeCore:
-    return FakeCore([*core.closes, close], position, core.today + DAY)
+    following = FakeCore([*core.closes, close], position, core.today + DAY)
+    following.filled = core.filled
+    return following
+
+
+def _bought(engine: Engine) -> FakeCore:
+    """Momentum bought yesterday and core filled the order."""
+    core = FakeCore(UP)
+    (buy,) = _tick(engine, core)
+    core.filled.add(buy.signal_id)
+    return core
 
 
 def _decisions(engine: Engine) -> list[Decision]:
@@ -235,6 +255,72 @@ def test_refused_buy_is_tried_again(engine: Engine) -> None:
     core = FakeCore(UP)
     _tick(engine, core)
     assert [row.side for row in _tick(engine, _next_day(core, 111, position=0))] == ["BUY"]
+
+
+def test_waits_for_out_after_somebody_else_closed_the_long(engine: Engine) -> None:
+    core = _bought(engine)
+    for close in (111, 112, 113):  # closed on the first day, before momentum ever saw it open
+        core = _next_day(core, close, position=0)
+        assert _tick(engine, core) == []
+        newest = _decisions(engine)[0]
+        assert (newest.target, newest.action, newest.signal_id) == (1, "NONE", None)
+        assert newest.reason == "closed by someone else, waiting for the rule to say out"
+
+    core = _next_day(core, 90, position=0)
+    assert _tick(engine, core) == []
+    assert _decisions(engine)[0].reason is None
+    assert [row.side for row in _tick(engine, _next_day(core, 120, position=0))] == ["BUY"]
+
+
+def test_waits_after_a_long_that_was_held_for_days(engine: Engine) -> None:
+    core = _bought(engine)
+    for close in (111, 112):
+        core = _next_day(core, close, position=1)
+        _tick(engine, core)
+
+    assert _tick(engine, _next_day(core, 113, position=0)) == []
+
+
+def test_waiting_survives_a_skipped_day(engine: Engine) -> None:
+    core = _next_day(_bought(engine), 111, position=0)
+    core.no_close.add(date(2026, 3, 1))
+    assert _tick(engine, core) == []
+
+    assert _tick(engine, _next_day(core, 112, position=0)) == []
+
+
+def test_waiting_survives_a_long_opened_and_closed_by_hand(engine: Engine) -> None:
+    core = _bought(engine)
+    for position in (0, 1, 0):
+        core = _next_day(core, 111, position=position)
+        assert _tick(engine, core) == []
+
+
+def test_a_buy_that_was_refused_twice_and_then_filled_waits_too(engine: Engine) -> None:
+    core = FakeCore(UP)
+    _tick(engine, core)
+    core = _next_day(core, 111, position=0)
+    (second,) = _tick(engine, core)
+    core.filled.add(second.signal_id)
+
+    assert _tick(engine, _next_day(core, 112, position=0)) == []
+
+
+def test_own_exit_does_not_wait(engine: Engine) -> None:
+    core = _next_day(_bought(engine), 90, position=1)
+    assert [row.side for row in _tick(engine, core)] == ["SELL"]
+    assert [row.side for row in _tick(engine, _next_day(core, 120, position=0))] == ["BUY"]
+
+
+def test_nothing_is_decided_while_core_cannot_say_what_became_of_the_buy(engine: Engine) -> None:
+    core = _next_day(_bought(engine), 111, position=0)
+    core.orders_down = True
+    assert _tick(engine, core) == []
+    assert len(_decisions(engine)) == 1
+
+    core.orders_down = False
+    assert _tick(engine, core) == []
+    assert _decisions(engine)[0].action == "NONE"
 
 
 def test_positions_opened_by_hand_are_left_alone(engine: Engine) -> None:

@@ -47,11 +47,12 @@ public class RiskDecisionRepository {
                 .update();
     }
 
-    /** Approved orders since {@code cutoff}; kill-switch flatten orders are exempt from the rate limit. */
+    /** Approved orders since {@code cutoff}; kill-switch and stop loss orders are exempt from the rate limit. */
     public long countApprovedSince(Instant cutoff) {
         return jdbc.sql("""
                         select count(*) from risk_decision
-                        where approved and source is distinct from 'KILL_SWITCH' and decided_at > :cutoff""")
+                        where approved and coalesce(source, '') not in ('KILL_SWITCH', 'STOP_LOSS')
+                            and decided_at > :cutoff""")
                 .param("cutoff", Timestamp.from(cutoff))
                 .query(Long.class)
                 .single();

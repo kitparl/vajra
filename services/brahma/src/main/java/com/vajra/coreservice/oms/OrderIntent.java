@@ -11,7 +11,7 @@ import java.util.UUID;
 
 /**
  * What the caller asks for. The idempotency key identifies the request; every other field is its body. {@code signalId}
- * is null for manual and kill-switch orders. {@code venue} is set only by kill-switch flattens, which must trade on
+ * is null for all but signal orders. {@code venue} is set only by the kill switch and the stop loss, which must trade on
  * the venue where the position sits; null means the venue of the trading mode. It is not part of {@link #requestHash}.
  */
 public record OrderIntent(

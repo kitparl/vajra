@@ -42,6 +42,8 @@ Superseded by: 0024 (this paragraph only; `PaperOnlyRiskGate` was replaced by `M
 
 Until the risk service exists (slice 3), `PaperOnlyRiskGate` approves PAPER orders and rejects everything else with `NO_RISK_SERVICE`. `TRADING_MODE` defaults to `PAPER`; slice 2 has no trading venue for `DELTA_TESTNET`. Live trading stays off.
 
+Since 0060, core closes a position by itself 10% beyond its average entry, `GET /api/v1/positions` returns `stopPrice`, and SELL signals are reduce-only.
+
 ## Known follow-ups (slices 3 and 5)
 - Re-check reduce-only at fill time (a position can change between place and fill).
 - Sweeper for orders stuck in non-terminal intermediate states.

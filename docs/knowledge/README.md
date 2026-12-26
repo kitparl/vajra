@@ -67,6 +67,7 @@ High-level design, service responsibilities, important flows, strategies, concep
 | 0054 | Terminal Trials panel: momentum trial and champion vs challenger | decision |
 | 0055 | Second exchange: Deribit testnet for data and paper orders | decision |
 | 0056 | Paper versus backtest report: is SMA fit for real money? | decision |
+| 0057 | Daily loss limit: risk-service halts trading at 10 USD | decision |
 
 ## Hinglish topic notes (beginner friendly)
 Numbered files above are the formal design record. The **topic folders** below explain the same ideas in simple Hinglish so that everyone can understand easily. Read them in this order if you are new.
@@ -76,7 +77,7 @@ Topic folders are named `NN-topic/` with the next free two-digit number (never r
 | Folder | Kya seekhoge |
 |---|---|
 | `01-trading-basics/` | Spot, futures, leverage, liquidation, order types, candles |
-| `02-risk-management/` | Stop loss, position size, drawdown, risk engine, kill-switch |
+| `02-risk-management/` | Stop loss, position size, drawdown, risk engine, kill-switch, daily loss limit |
 | `03-architecture-basics/` | Service, monolith vs microservices, API, data ownership |
 | `04-java-spring-boot/` | Spring Boot kya hai, layers, scheduler, WebSocket |
 | `05-python-fastapi/` | FastAPI, Pydantic, Python kyun ML ke liye |

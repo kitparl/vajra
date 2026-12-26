@@ -1,5 +1,6 @@
 package com.vajra.riskservice.risk;
 
+import java.math.BigDecimal;
 import java.util.Set;
 
 /** Deterministic, pure risk checks. No I/O, no clock, no randomness. */
@@ -24,6 +25,14 @@ public final class RiskRules {
         if (halted) {
             return Verdict.reject("HALTED");
         }
+        if (!onlyCloses(r)) {
+            if (r.dayPnl() == null) {
+                return Verdict.reject("DAILY_PNL_UNKNOWN");
+            }
+            if (lossLimitReached(r.dayPnl(), limits)) {
+                return Verdict.reject("DAILY_LOSS_LIMIT");
+            }
+        }
         if (r.size() > limits.maxOrderSize()) {
             return Verdict.reject("ORDER_SIZE_LIMIT");
         }
@@ -42,5 +51,16 @@ public final class RiskRules {
             return Verdict.reject("ORDER_RATE_LIMIT");
         }
         return Verdict.approve();
+    }
+
+    /** One definition for the approval rule and the monitor that presses the kill switch. */
+    public static boolean lossLimitReached(BigDecimal dayPnl, RiskLimits limits) {
+        return dayPnl.compareTo(BigDecimal.valueOf(limits.maxDailyLossUsd()).negate()) <= 0;
+    }
+
+    /** The order makes the open position smaller or flat, and never turns it around. */
+    private static boolean onlyCloses(ApprovalRequest r) {
+        long closable = r.side().equals("BUY") ? -Math.max(r.currentPosition(), -Long.MAX_VALUE) : r.currentPosition();
+        return r.size() <= closable;
     }
 }

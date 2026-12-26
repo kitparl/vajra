@@ -132,6 +132,8 @@ class RiskAlertWatcher {
             case "RESUME" ->
                 alerts.raise(Severity.WARN, SOURCE, "KILL_SWITCH_RESUME", "Trading resumed: " + reason, at,
                         sourceEventId);
+            case "DAILY_PNL_UNKNOWN" -> alerts.raise(Severity.WARN, SOURCE, "DAILY_PNL_UNKNOWN",
+                    "Daily P&L unknown: " + reason, at, sourceEventId);
             case "FLATTEN" -> {
                 if (!event.path("flattened").asBoolean(true)) {
                     alerts.raise(Severity.CRITICAL, SOURCE, "KILL_SWITCH_KILL", "Flatten NOT confirmed: " + reason,

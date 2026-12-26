@@ -5,7 +5,6 @@ import { ChartComponent } from '../chart/chart.component';
 import { LiveService } from '../data/live.service';
 import { OrdersComponent } from '../orders/orders.component';
 import { PositionsComponent } from '../positions/positions.component';
-import { RiskPanelComponent } from '../risk/risk-panel.component';
 import { TicketComponent } from '../ticket/ticket.component';
 import { WatchlistComponent } from '../watchlist/watchlist.component';
 import { TopBarComponent } from './top-bar.component';
@@ -15,7 +14,7 @@ type Panel = (typeof PANELS)[number];
 
 @Component({
   selector: 'app-shell',
-  imports: [TopBarComponent, WatchlistComponent, ChartComponent, TicketComponent, OrdersComponent, PositionsComponent, RiskPanelComponent, AlertsPanelComponent],
+  imports: [TopBarComponent, WatchlistComponent, ChartComponent, TicketComponent, OrdersComponent, PositionsComponent, AlertsPanelComponent],
   providers: [AlertsService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -35,7 +34,9 @@ type Panel = (typeof PANELS)[number];
             @case ('Ticket') { <app-ticket /> }
             @case ('Orders') { <app-orders /> }
             @case ('Positions') { <app-positions /> }
-            @case ('Risk') { <app-risk-panel /> }
+            @case ('Risk') {
+              <ng-container #riskHost /> @if (!riskLoaded()) { <p class="muted">Loading risk…</p> }
+            }
             @case ('Alerts') { <app-alerts-panel /> }
             @case ('Shadow') {
               <ng-container #shadowHost /> @if (!shadowLoaded()) { <p class="muted">Loading shadow…</p> }
@@ -82,9 +83,11 @@ type Panel = (typeof PANELS)[number];
 export class ShellComponent {
   protected readonly panels = PANELS;
   protected readonly active = signal<Panel>('Watchlist');
-  /** Shadow and Trials are lazy chunks to keep the initial bundle under budget. */
+  /** Risk, Shadow and Trials are lazy chunks to keep the initial bundle under budget. */
+  protected readonly riskLoaded = signal(false);
   protected readonly shadowLoaded = signal(false);
   protected readonly trialsLoaded = signal(false);
+  private readonly riskHost = viewChild('riskHost', { read: ViewContainerRef });
   private readonly shadowHost = viewChild('shadowHost', { read: ViewContainerRef });
   private readonly trialsHost = viewChild('trialsHost', { read: ViewContainerRef });
 
@@ -96,6 +99,7 @@ export class ShellComponent {
         alerts.markSeen();
       }
     });
+    this.mountLazy(import('../risk/risk-panel.component').then((m) => m.RiskPanelComponent), this.riskHost, this.riskLoaded);
     this.mountLazy(import('../shadow/shadow-panel.component').then((m) => m.ShadowPanelComponent), this.shadowHost, this.shadowLoaded);
     this.mountLazy(import('../trials/trials-panel.component').then((m) => m.TrialsPanelComponent), this.trialsHost, this.trialsLoaded);
     const live = inject(LiveService);

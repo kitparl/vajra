@@ -69,6 +69,26 @@ public class KillSwitchService {
         return new KillSwitchStatus(repository.halted(), flattened, detail);
     }
 
+    /**
+     * Tries an unconfirmed closing again while still halted. Only a confirmed one is stored, so an outage does not
+     * fill the event list.
+     */
+    public boolean flattenAgain(String reason) {
+        lock.lock();
+        try {
+            if (!repository.halted() || !core.kill(reason).flattened()) {
+                return false;
+            }
+            repository.addEvent("FLATTEN", reason, true, clock.instant());
+            return true;
+        } catch (CoreUnavailableException e) {
+            log.warn("closing still not confirmed: {}", e.getMessage());
+            return false;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     /** A resume that got the lock after this kill committed (but before it locked) already undid this halt. */
     private boolean supersededByResume(Instant epoch) {
         return !repository.halted() && !repository.updatedAt().equals(epoch);

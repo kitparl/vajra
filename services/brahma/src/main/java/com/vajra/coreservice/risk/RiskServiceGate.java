@@ -1,6 +1,7 @@
 package com.vajra.coreservice.risk;
 
 import com.vajra.coreservice.oms.Order;
+import com.vajra.coreservice.position.DailyPnlService;
 import com.vajra.coreservice.position.Position;
 import com.vajra.coreservice.position.PositionRepository;
 import java.math.BigDecimal;
@@ -24,17 +25,20 @@ public class RiskServiceGate implements RiskGate {
 
     /** Body of {@code POST /api/v1/approvals}. */
     record ApprovalRequest(String clientOrderId, String venue, String symbol, String side, long size, String orderType,
-            BigDecimal limitPrice, boolean reduceOnly, String source, long currentPosition) {}
+            BigDecimal limitPrice, boolean reduceOnly, String source, long currentPosition, BigDecimal dayPnl) {}
 
     /** risk-service's answer; {@code decision} is APPROVED or REJECTED. */
     record ApprovalAnswer(UUID decisionId, String decision, String reason) {}
 
     private final RestClient http;
     private final PositionRepository positions;
+    private final DailyPnlService dailyPnl;
 
-    public RiskServiceGate(RestClient.Builder builder, String baseUrl, String apiToken, PositionRepository positions) {
+    public RiskServiceGate(RestClient.Builder builder, String baseUrl, String apiToken, PositionRepository positions,
+            DailyPnlService dailyPnl) {
         this.http = builder.baseUrl(baseUrl).defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + apiToken).build();
         this.positions = positions;
+        this.dailyPnl = dailyPnl;
     }
 
     @Override
@@ -63,7 +67,17 @@ public class RiskServiceGate implements RiskGate {
         long currentPosition = positions.find(order.venue(), order.instrumentId()).map(Position::size).orElse(0L);
         return new ApprovalRequest(order.clientOrderId(), order.venue().name(), order.symbol(), order.side().name(),
                 order.size(), order.type().name(), order.limitPrice(), order.reduceOnly(), order.source().name(),
-                currentPosition);
+                currentPosition, dayPnl(order));
+    }
+
+    /** Null when it cannot be known. It never stops the request: risk-service must still approve orders that close. */
+    private BigDecimal dayPnl(Order order) {
+        try {
+            return dailyPnl.today(order.venue()).pnl();
+        } catch (RuntimeException e) {
+            log.warn("Daily P&L for order {} failed, sent as unknown: {}", order.id(), e.toString());
+            return null;
+        }
     }
 
     private static RiskDecision decide(Order order, ResponseEntity<ApprovalAnswer> response) {

@@ -1,5 +1,7 @@
 package com.vajra.riskservice.api;
 
+import com.vajra.riskservice.killswitch.DailyLoss;
+import com.vajra.riskservice.killswitch.DailyLossMonitor;
 import com.vajra.riskservice.killswitch.KillSwitchService;
 import com.vajra.riskservice.killswitch.KillSwitchStatus;
 import com.vajra.riskservice.risk.KillSwitchEvent;
@@ -21,12 +23,15 @@ class KillSwitchController {
 
     record ReasonRequest(@NotBlank @Size(max = 200) String reason) {}
 
-    record KillSwitchView(boolean halted, List<KillSwitchEvent> events) {}
+    /** {@code dailyLoss} is null until the first check after a start. */
+    record KillSwitchView(boolean halted, List<KillSwitchEvent> events, DailyLoss dailyLoss) {}
 
     private final KillSwitchService service;
+    private final DailyLossMonitor dailyLoss;
 
-    KillSwitchController(KillSwitchService service) {
+    KillSwitchController(KillSwitchService service, DailyLossMonitor dailyLoss) {
         this.service = service;
+        this.dailyLoss = dailyLoss;
     }
 
     @PostMapping
@@ -41,6 +46,7 @@ class KillSwitchController {
 
     @GetMapping
     KillSwitchView status() {
-        return new KillSwitchView(service.status().halted(), service.recentEvents(EVENT_LIMIT));
+        return new KillSwitchView(
+                service.status().halted(), service.recentEvents(EVENT_LIMIT), dailyLoss.newest());
     }
 }

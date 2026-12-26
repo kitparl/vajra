@@ -6,7 +6,10 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 
-/** Order approval request from core-service. {@code side}: BUY/SELL; {@code source}: MANUAL/SIGNAL/KILL_SWITCH. */
+/**
+ * Order approval request from core-service. {@code side}: BUY/SELL; {@code source}: MANUAL/SIGNAL/KILL_SWITCH;
+ * {@code dayPnl}: what the venue earned or lost since the UTC day began, null when core cannot know it.
+ */
 public record ApprovalRequest(
         @NotBlank @Size(max = 32) String clientOrderId,
         @NotBlank String venue,
@@ -17,4 +20,5 @@ public record ApprovalRequest(
         BigDecimal limitPrice,
         boolean reduceOnly,
         @NotBlank String source,
-        long currentPosition) {}
+        long currentPosition,
+        BigDecimal dayPnl) {}

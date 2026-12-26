@@ -9,6 +9,8 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -56,11 +58,35 @@ class CoreClientTest {
     }
 
     @Test
+    void dailyPnlIsReadWithTheToken() {
+        server.expect(requestTo("http://core:8081/internal/v1/daily-pnl"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("Authorization", "Bearer core-token"))
+                .andRespond(withSuccess("{\"venue\":\"PAPER\",\"day\":\"2026-12-26\",\"pnl\":-1.27}",
+                        MediaType.APPLICATION_JSON));
+
+        assertThat(client.dailyPnl())
+                .isEqualTo(new CoreClient.DailyPnl(LocalDate.parse("2026-12-26"), new BigDecimal("-1.27")));
+        server.verify();
+    }
+
+    @Test
+    void unknownDailyPnlStaysNull() {
+        server.expect(requestTo("http://core:8081/internal/v1/daily-pnl"))
+                .andRespond(withSuccess("{\"venue\":\"PAPER\",\"day\":\"2026-12-26\",\"pnl\":null}",
+                        MediaType.APPLICATION_JSON));
+
+        assertThat(client.dailyPnl().pnl()).isNull();
+    }
+
+    @Test
     void serverErrorThrowsCoreUnavailable() {
         server.expect(requestTo("http://core:8081/internal/v1/kill")).andRespond(withServerError());
         server.expect(requestTo("http://core:8081/internal/v1/resume")).andRespond(withServerError());
+        server.expect(requestTo("http://core:8081/internal/v1/daily-pnl")).andRespond(withServerError());
 
         assertThatThrownBy(() -> client.kill("x")).isInstanceOf(CoreUnavailableException.class);
         assertThatThrownBy(() -> client.resume()).isInstanceOf(CoreUnavailableException.class);
+        assertThatThrownBy(() -> client.dailyPnl()).isInstanceOf(CoreUnavailableException.class);
     }
 }

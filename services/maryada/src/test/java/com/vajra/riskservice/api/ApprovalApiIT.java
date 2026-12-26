@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.vajra.riskservice.HttpTestClient;
 import com.vajra.riskservice.RiskServiceApplication;
 import com.vajra.riskservice.TestDatabase;
+import java.math.BigDecimal;
 import java.net.http.HttpResponse;
 import java.util.ArrayList;
 import java.util.List;
@@ -58,7 +59,7 @@ class ApprovalApiIT {
     private static String body(String clientOrderId, long size) {
         return """
                 {"clientOrderId":"%s","venue":"PAPER","symbol":"BTCUSD","side":"BUY","size":%d,
-                 "orderType":"MARKET","reduceOnly":false,"source":"MANUAL","currentPosition":0}"""
+                 "orderType":"MARKET","reduceOnly":false,"source":"MANUAL","currentPosition":0,"dayPnl":"-1.25"}"""
                 .formatted(clientOrderId, size);
     }
 
@@ -92,6 +93,25 @@ class ApprovalApiIT {
                 .query().singleRow();
         assertThat(row.get("approved")).isEqualTo(false);
         assertThat(row.get("reason")).isEqualTo("ORDER_SIZE_LIMIT");
+    }
+
+    @Test
+    void theDecisionIsStoredWithTheDailyPnlItWasBasedOn() throws Exception {
+        approve(body("p-1", 1));
+        HttpResponse<String> lost = approve(body("p-2", 1).replace("-1.25", "-10.01"));
+
+        assertThat(lost.body()).contains("\"decision\":\"REJECTED\"").contains("DAILY_LOSS_LIMIT");
+        assertThat(jdbc.sql("select day_pnl from risk_decision order by client_order_id").query(BigDecimal.class).list())
+                .containsExactly(new BigDecimal("-1.25"), new BigDecimal("-10.01"));
+    }
+
+    @Test
+    void anOlderCoreThatSendsNoDailyPnlCanOnlyClose() throws Exception {
+        String open = body("q-1", 1).replace(",\"dayPnl\":\"-1.25\"", "");
+        String close = open.replace("\"BUY\"", "\"SELL\"").replace("\"currentPosition\":0", "\"currentPosition\":1");
+
+        assertThat(approve(open).body()).contains("\"decision\":\"REJECTED\"").contains("DAILY_PNL_UNKNOWN");
+        assertThat(approve(close).body()).contains("\"decision\":\"APPROVED\"");
     }
 
     @Test

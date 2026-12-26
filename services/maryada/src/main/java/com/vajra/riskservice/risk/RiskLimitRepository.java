@@ -26,7 +26,8 @@ public class RiskLimitRepository {
         return new RiskLimits(
                 require(values, "max_order_size"),
                 require(values, "max_abs_position"),
-                require(values, "max_orders_per_minute"));
+                require(values, "max_orders_per_minute"),
+                require(values, "max_daily_loss_usd"));
     }
 
     public List<RiskLimitRow> listAll() {

@@ -3,7 +3,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ApiService, panelError } from '../data/api.service';
 import { formatTime } from '../data/format-time';
 import { LiveService } from '../data/live.service';
-import { KillSwitchEvent, PanelError, RiskLimit, RiskRejection } from '../data/models';
+import { DailyLoss, KillSwitchEvent, PanelError, RiskLimit, RiskRejection } from '../data/models';
 import { PanelNoticeComponent } from '../data/panel-notice.component';
 import { createThrottle } from '../data/throttle';
 
@@ -21,6 +21,12 @@ const REJECTIONS_LIMIT = 50;
       <app-panel-notice [error]="e" />
     }
     <p class="state" data-test="state" [class.halted]="halted() === true">{{ stateText() }}</p>
+    @if (daily(); as d) {
+      <p class="today" data-test="today" [class.warn]="dailyLevel() === 'warn'" [class.danger]="dailyLevel() === 'danger'">
+        {{ d.pnl === null ? 'Today: unknown' : 'Today: ' + d.pnl.toFixed(2) + ' of -' + d.limit + ' USD' }}
+        <small>Day starts 05:30 IST</small>
+      </p>
+    }
 
     <h3>Kill switch events</h3>
     <div class="scroll">
@@ -82,6 +88,10 @@ const REJECTIONS_LIMIT = 50;
   styles: `
     .state { margin: 0 0 var(--space-2); font-weight: 700; }
     .state.halted { color: var(--danger); }
+    .today { margin: 0 0 var(--space-2); }
+    .today.warn { color: var(--amber); }
+    .today.danger { color: var(--danger); font-weight: 700; }
+    small { color: var(--text-muted); font-weight: 400; }
     h3 { margin: var(--space-3) 0 var(--space-1); font-size: 13px; color: var(--text-muted); }
     .scroll { overflow-x: auto; }
     @media (min-width: 1024px) { .rejections { max-height: 240px; overflow-y: auto; } }
@@ -105,6 +115,15 @@ export class RiskPanelComponent implements OnInit {
     const h = this.halted();
     return h === null ? 'Status unknown' : h ? 'HALTED' : 'Trading active';
   });
+  /** Null hides the line: not known yet, or an older risk-service that does not send it. */
+  protected readonly daily = signal<DailyLoss | null>(null);
+  protected readonly dailyLevel = computed(() => {
+    const d = this.daily();
+    if (d === null || d.pnl === null) {
+      return null;
+    }
+    return d.pnl <= -d.limit ? 'danger' : d.pnl <= -d.limit / 2 ? 'warn' : null;
+  });
   protected readonly events = signal<readonly KillSwitchEvent[]>([]);
   protected readonly limits = signal<readonly RiskLimit[]>([]);
   protected readonly rejections = signal<readonly RiskRejection[]>([]);
@@ -119,6 +138,10 @@ export class RiskPanelComponent implements OnInit {
       const state = this.live.risk();
       if (state !== null) {
         this.halted.set(state.halted);
+        // The kill dialog's answer has only the halted flag; keep the last known P&L then.
+        if (state.dailyLoss !== undefined) {
+          this.daily.set(state.dailyLoss);
+        }
       }
     });
     const destroyRef = inject(DestroyRef);
@@ -154,8 +177,10 @@ export class RiskPanelComponent implements OnInit {
     if (status.status === 'fulfilled') {
       this.halted.set(status.value.halted);
       this.events.set(status.value.events);
+      this.daily.set(status.value.dailyLoss ?? null);
     } else {
       this.halted.set(null);
+      this.daily.set(null);
     }
     if (limits.status === 'fulfilled') {
       this.limits.set(limits.value);

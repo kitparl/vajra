@@ -113,6 +113,67 @@ describe('RiskPanelComponent', () => {
     expect(el.querySelector('[data-test=state]')!.textContent).toContain('Trading active');
   });
 
+  const todayLine = (el: HTMLElement) => el.querySelector('[data-test=today]');
+  const daily = (pnl: number | null, limit = 10) => ({ halted: false, events: [], dailyLoss: { day: '2026-12-26', pnl, limit } });
+
+  it('todaysPnlIsShownAgainstTheLimit', async () => {
+    const { fixture, el } = setup({ status: daily(-1.27) });
+    await settle(fixture);
+    expect(todayLine(el)!.textContent).toContain('Today: -1.27 of -10 USD');
+    expect(todayLine(el)!.textContent).toContain('Day starts 05:30 IST');
+  });
+
+  it.each([
+    [3, false, false],
+    [-4.99, false, false],
+    [-5, true, false],
+    [-9.99, true, false],
+    [-10, false, true],
+    [-12.5, false, true],
+  ])('todaysPnl %s has the colour of its distance to the limit', async (pnl, warn, danger) => {
+    const { fixture, el } = setup({ status: daily(pnl) });
+    await settle(fixture);
+    expect(todayLine(el)!.classList.contains('warn')).toBe(warn);
+    expect(todayLine(el)!.classList.contains('danger')).toBe(danger);
+  });
+
+  it('unknownPnlIsSaidSo', async () => {
+    const { fixture, el } = setup({ status: daily(null) });
+    await settle(fixture);
+    expect(todayLine(el)!.textContent).toContain('Today: unknown');
+    expect(todayLine(el)!.classList.contains('danger')).toBe(false);
+  });
+
+  it('noTodayLineFromAnOlderRiskServiceOrBeforeTheFirstCheck', async () => {
+    const { fixture, el, live } = setup();
+    await settle(fixture);
+    expect(todayLine(el)).toBeNull();
+    live.risk.set({ halted: false, events: [], dailyLoss: null });
+    fixture.detectChanges();
+    expect(todayLine(el)).toBeNull();
+  });
+
+  it('liveRiskStateUpdatesTodaysPnl', async () => {
+    const { fixture, el, live } = setup({ status: daily(-1) });
+    await settle(fixture);
+    live.risk.set(daily(-6.5));
+    fixture.detectChanges();
+    expect(todayLine(el)!.textContent).toContain('Today: -6.50 of -10 USD');
+    // the kill dialog only knows the halted flag; the last known P&L stays
+    live.risk.set({ halted: true, events: [] });
+    fixture.detectChanges();
+    expect(todayLine(el)!.textContent).toContain('Today: -6.50 of -10 USD');
+  });
+
+  it('todayLineGoesAwayWhenTheStatusCallFails', async () => {
+    const { fixture, el, api } = setup({ status: daily(-1) });
+    await settle(fixture);
+    api.riskStatus.mockRejectedValueOnce(new Error('boom'));
+    fixture.componentInstance.refresh();
+    await settle(fixture);
+    expect(todayLine(el)).toBeNull();
+  });
+
   it('limitsReadOnlyTable', async () => {
     const { fixture, el } = setup({ limits: [limit(), limit({ name: 'max_leverage', value: '5' })] });
     await settle(fixture);

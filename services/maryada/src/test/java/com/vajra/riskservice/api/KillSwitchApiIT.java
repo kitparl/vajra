@@ -17,7 +17,10 @@ import com.vajra.riskservice.HttpTestClient;
 import com.vajra.riskservice.TestDatabase;
 import com.vajra.riskservice.killswitch.CoreClient;
 import com.vajra.riskservice.killswitch.CoreUnavailableException;
+import com.vajra.riskservice.killswitch.DailyLossMonitor;
+import java.math.BigDecimal;
 import java.net.http.HttpResponse;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -65,6 +68,9 @@ class KillSwitchApiIT {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    DailyLossMonitor monitor;
 
     @MockitoBean
     CoreClient core;
@@ -266,6 +272,16 @@ class KillSwitchApiIT {
         assertThat(ok.body()).contains("\"halted\":false");
         assertThat(halted()).isFalse();
         assertThat(events()).contains("RESUME");
+    }
+
+    @Test
+    void statusShowsTheNewestDailyLoss() throws Exception {
+        when(core.dailyPnl()).thenReturn(
+                new CoreClient.DailyPnl(LocalDate.parse("2026-12-26"), new BigDecimal("-1.2749")));
+        monitor.check();
+
+        assertThat(HttpTestClient.getWithToken(port, PATH, TOKEN).body())
+                .contains("\"dailyLoss\":{\"day\":\"2026-12-26\",\"pnl\":-1.27,\"limit\":10}");
     }
 
     @Test

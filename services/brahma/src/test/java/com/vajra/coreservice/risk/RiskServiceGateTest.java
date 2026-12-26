@@ -19,6 +19,8 @@ import com.vajra.coreservice.oms.OrderState;
 import com.vajra.coreservice.oms.OrderType;
 import com.vajra.coreservice.oms.Side;
 import com.vajra.coreservice.oms.TimeInForce;
+import com.vajra.coreservice.position.DailyPnl;
+import com.vajra.coreservice.position.DailyPnlService;
 import com.vajra.coreservice.position.Position;
 import com.vajra.coreservice.position.PositionRepository;
 import java.io.IOException;
@@ -27,6 +29,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,6 +50,7 @@ class RiskServiceGateTest {
     private static final UUID DECISION_ID = UUID.fromString("3f1c0a52-8e0b-4d55-9a57-6b0f2d1c9e11");
 
     private final PositionRepository positions = mock(PositionRepository.class);
+    private final DailyPnlService dailyPnl = mock(DailyPnlService.class);
     private MockRestServiceServer server;
     private RiskServiceGate gate;
 
@@ -54,7 +58,9 @@ class RiskServiceGateTest {
     void setUp() {
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
-        gate = new RiskServiceGate(builder, BASE_URL, TOKEN, positions);
+        gate = new RiskServiceGate(builder, BASE_URL, TOKEN, positions, dailyPnl);
+        when(dailyPnl.today(Venue.PAPER))
+                .thenReturn(new DailyPnl(Venue.PAPER, LocalDate.parse("2026-11-21"), new BigDecimal("-1.25")));
         when(positions.find(Venue.PAPER, INSTRUMENT_ID)).thenReturn(Optional.empty());
     }
 
@@ -67,7 +73,7 @@ class RiskServiceGateTest {
                 .andExpect(content().json("""
                         {"clientOrderId":"cid-1","venue":"PAPER","symbol":"BTCUSD","side":"BUY","size":1,
                          "orderType":"LIMIT","limitPrice":50000.5,"reduceOnly":false,"source":"MANUAL",
-                         "currentPosition":-3}""", JsonCompareMode.STRICT))
+                         "currentPosition":-3,"dayPnl":-1.25}""", JsonCompareMode.STRICT))
                 .andRespond(withSuccess(answer("APPROVED", null), MediaType.APPLICATION_JSON));
 
         RiskDecision decision = gate.approve(order());
@@ -76,6 +82,18 @@ class RiskServiceGateTest {
         assertThat(decision.approved()).isTrue();
         assertThat(decision.reason()).isNull();
         assertThat(decision.decisionId()).isEqualTo(DECISION_ID);
+    }
+
+    /** Closing orders, the kill switch's included, must reach risk-service even when the P&L cannot be worked out. */
+    @Test
+    void failingDailyPnlIsSentAsUnknown() {
+        when(dailyPnl.today(Venue.PAPER)).thenThrow(new IllegalStateException("database is down"));
+        server.expect(requestTo(APPROVALS))
+                .andExpect(content().json("{\"currentPosition\":0,\"dayPnl\":null}"))
+                .andRespond(withSuccess(answer("APPROVED", null), MediaType.APPLICATION_JSON));
+
+        assertThat(gate.approve(order()).approved()).isTrue();
+        server.verify();
     }
 
     @Test
@@ -153,7 +171,7 @@ class RiskServiceGateTest {
 
     private RiskServiceGate timedGate(HttpServer riskService) {
         return new RiskServiceGate(RiskClientConfig.timedClient(),
-                "http://127.0.0.1:" + riskService.getAddress().getPort(), TOKEN, positions);
+                "http://127.0.0.1:" + riskService.getAddress().getPort(), TOKEN, positions, dailyPnl);
     }
 
     private static HttpServer riskServiceAnsweringAfter(Duration delay) throws IOException {

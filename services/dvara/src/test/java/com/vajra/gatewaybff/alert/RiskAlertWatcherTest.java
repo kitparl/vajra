@@ -92,6 +92,21 @@ class RiskAlertWatcherTest {
     }
 
     @Test
+    void unknownDailyPnlRaisesWarnOnce() throws Exception {
+        when(risk.killSwitch()).thenReturn(kill(json("[]")), kill(json(
+                "[{\"id\":11,\"action\":\"DAILY_PNL_UNKNOWN\",\"reason\":\"core-service does not answer\","
+                        + "\"flattened\":null,\"at\":\"2026-12-05T10:00:00Z\"}]")));
+        watcher.poll();
+
+        watcher.poll();
+        watcher.poll();
+
+        verify(alerts, times(1)).raise(any(), anyString(), anyString(), anyString(), any(), any());
+        verify(alerts).raise(Severity.WARN, "risk", "DAILY_PNL_UNKNOWN",
+                "Daily P&L unknown: core-service does not answer", AT, "risk-ks:11");
+    }
+
+    @Test
     void newRejectionRaisesLimitBreach() throws Exception {
         when(risk.killSwitch()).thenReturn(kill(json("[]")));
         when(risk.rejections("50")).thenReturn(

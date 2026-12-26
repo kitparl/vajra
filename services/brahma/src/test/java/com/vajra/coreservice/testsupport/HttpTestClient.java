@@ -13,8 +13,13 @@ public final class HttpTestClient {
     private HttpTestClient() {}
 
     public static HttpResponse<String> get(int port, String path) throws Exception {
-        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).build();
-        return CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+        return get(port, path, Map.of());
+    }
+
+    public static HttpResponse<String> get(int port, String path, Map<String, String> headers) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path));
+        headers.forEach(request::header);
+        return CLIENT.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     public static HttpResponse<String> post(int port, String path, Map<String, String> headers, String body) throws Exception {

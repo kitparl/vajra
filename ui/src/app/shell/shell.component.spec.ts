@@ -89,6 +89,17 @@ describe('ShellComponent', () => {
     ]);
   });
 
+  it('lazyLoadsRiskPanelIntoItsSection', async () => {
+    const { fixture, el } = setup();
+    expect(el.querySelector('section.risk')!.textContent).toContain('Loading risk');
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(el.querySelector('section.risk app-risk-panel')).not.toBeNull();
+    });
+    fixture.detectChanges();
+    expect(el.querySelector('section.risk')!.textContent).not.toContain('Loading risk');
+  });
+
   it('lazyLoadsShadowPanelIntoItsSection', async () => {
     const { fixture, el } = setup();
     await vi.waitFor(() => {
@@ -155,7 +166,6 @@ describe('ShellComponent', () => {
     expect(el.querySelector('app-orders')).not.toBeNull();
     expect(el.querySelector('app-ticket')).not.toBeNull();
     expect(el.querySelector('app-positions')).not.toBeNull();
-    expect(el.querySelector('app-risk-panel')).not.toBeNull();
     expect(TestBed.inject(LiveService).connect).toHaveBeenCalled();
   });
 });

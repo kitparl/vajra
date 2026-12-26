@@ -38,6 +38,7 @@ public final class TestDatabase {
         registry.add("DB_URL", container::getJdbcUrl);
         registry.add("DB_USER", () -> ROLE);
         registry.add("DB_PASSWORD", () -> ROLE_PASSWORD);
+        registry.add("vajra.scheduling.enabled", () -> "false");
     }
 
     /** DataSource as the service role, with risk-service's Flyway migrations applied (no Spring context). */

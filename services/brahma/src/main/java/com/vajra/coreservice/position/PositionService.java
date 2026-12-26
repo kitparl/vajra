@@ -1,6 +1,7 @@
 package com.vajra.coreservice.position;
 
 import com.vajra.coreservice.connector.Quote;
+import com.vajra.coreservice.connector.Venue;
 import com.vajra.coreservice.instrument.Instrument;
 import com.vajra.coreservice.instrument.InstrumentRepository;
 import com.vajra.coreservice.marketdata.QuoteCache;
@@ -29,7 +30,16 @@ public class PositionService {
     }
 
     public PnlSummary pnl() {
-        List<PositionView> views = views();
+        return summary(views());
+    }
+
+    /** Total P&L of one venue after fees; empty when an open position there has no fresh mark. */
+    public Optional<BigDecimal> net(Venue venue) {
+        List<PositionView> onVenue = positions.findAll().stream().filter(p -> p.venue() == venue).map(this::view).toList();
+        return Optional.ofNullable(summary(onVenue).netPnl());
+    }
+
+    private static PnlSummary summary(List<PositionView> views) {
         BigDecimal realized = sum(views.stream().map(PositionView::realizedPnl));
         BigDecimal fees = sum(views.stream().map(PositionView::feesPaid));
         boolean markMissing = views.stream().anyMatch(v -> v.size() != 0 && v.unrealizedPnl() == null);

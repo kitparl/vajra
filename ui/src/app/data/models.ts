@@ -126,9 +126,18 @@ export interface KillSwitchEvent {
   at: string;
 }
 
+/** Risk's newest daily loss check (UTC day); `pnl` is null when it is not known. */
+export interface DailyLoss {
+  day: string | null;
+  pnl: number | null;
+  limit: number;
+}
+
 export interface RiskStatus {
   halted: boolean;
   events: KillSwitchEvent[];
+  /** Missing from an older risk-service, null before its first check. */
+  dailyLoss?: DailyLoss | null;
 }
 
 /** One row of GET /api/v1/risk/limits. */

@@ -88,6 +88,18 @@ class InternalApiIT {
     }
 
     @Test
+    void dailyPnlNeedsTheTokenAndNamesVenueAndDay() throws Exception {
+        String path = "/internal/v1/daily-pnl";
+
+        assertThat(HttpTestClient.get(port, path).statusCode()).isEqualTo(401);
+
+        HttpResponse<String> response = HttpTestClient.get(port, path, Map.of("Authorization", "Bearer " + TOKEN));
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        assertThat(response.body()).contains("\"venue\":\"PAPER\"").contains("\"pnl\":\"0\"")
+                .containsPattern("\"day\":\"\\d{4}-\\d{2}-\\d{2}\"");
+    }
+
+    @Test
     void lowercaseBearerAccepted() throws Exception {
         assertThat(post(KILL, KILL_BODY, "bearer " + TOKEN).statusCode()).isEqualTo(200);
     }

@@ -73,11 +73,13 @@ class RiskReadApiIT {
     void limitsListed() throws Exception {
         JsonNode limits = get("/api/v1/limits", 200);
 
-        assertThat(limits).hasSize(3);
+        assertThat(limits).hasSize(4);
         assertThat(limits.get(0).get("name").asText()).isEqualTo("max_abs_position");
         assertThat(limits.get(0).get("value").asLong()).isEqualTo(5);
-        assertThat(limits.get(1).get("name").asText()).isEqualTo("max_order_size");
-        assertThat(limits.get(2).get("name").asText()).isEqualTo("max_orders_per_minute");
+        assertThat(limits.get(1).get("name").asText()).isEqualTo("max_daily_loss_usd");
+        assertThat(limits.get(1).get("value").asLong()).isEqualTo(10);
+        assertThat(limits.get(2).get("name").asText()).isEqualTo("max_order_size");
+        assertThat(limits.get(3).get("name").asText()).isEqualTo("max_orders_per_minute");
         assertThat(limits.get(0).get("updatedAt").asText()).isNotBlank();
     }
 

@@ -3,6 +3,7 @@ package com.vajra.riskservice.risk;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -47,6 +48,25 @@ public class KillSwitchRepository {
                 .param("flattened", flattened)
                 .param("at", Timestamp.from(at))
                 .update();
+    }
+
+    /** {@code reasonPattern} is an SQL {@code like} pattern. */
+    public boolean killExists(String reasonPattern) {
+        return jdbc.sql("select exists (select 1 from kill_switch_event where action = 'KILL' and reason like :pattern)")
+                .param("pattern", reasonPattern)
+                .query(Boolean.class)
+                .single();
+    }
+
+    /** Reason of the newest kill, if no confirmed closing followed it. */
+    public Optional<String> unconfirmedKillReason() {
+        return jdbc.sql("""
+                        select k.reason from kill_switch_event k
+                        where k.id = (select max(id) from kill_switch_event where action = 'KILL')
+                          and not exists (select 1 from kill_switch_event f
+                                          where f.action = 'FLATTEN' and f.flattened and f.id > k.id)""")
+                .query(String.class)
+                .optional();
     }
 
     public List<KillSwitchEvent> events(int limit) {
